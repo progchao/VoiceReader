@@ -11,7 +11,7 @@
 | Apple 芯片（M1 / M2 / M3 / M4…） | `VoiceReader-版本号-mac-apple-silicon.zip` |
 | Intel 芯片 | `VoiceReader-版本号-mac-intel.zip` |
 
-不确定？点屏幕左上角  →「关于本机」查看。支持 macOS 12 及以上，无需安装其他软件。
+不确定？点屏幕左上角的苹果图标 →「关于本机」查看。支持 macOS 12 及以上，无需安装其他软件。
 
 ## 三步开始
 
