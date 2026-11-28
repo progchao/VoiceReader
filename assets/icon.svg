@@ -1,0 +1,52 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <defs>
+    <clipPath id="tile"><rect x="84" y="84" width="856" height="856" rx="207"/></clipPath>
+    <linearGradient id="glass" x2="8%" y2="100%">
+      <stop offset="0" stop-color="#736583"/>
+      <stop offset=".48" stop-color="#a79bb7"/>
+      <stop offset=".565" stop-color="#d7ccca"/>
+      <stop offset=".59" stop-color="#c1c0ce"/>
+      <stop offset="1" stop-color="#52465f"/>
+    </linearGradient>
+    <radialGradient id="sky" cx="76%" cy="22%" r="70%">
+      <stop stop-color="#e7ddde" stop-opacity=".52"/>
+      <stop offset="1" stop-color="#e7ddde" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="wave" x2="0" y2="100%">
+      <stop stop-color="#fffaf6"/>
+      <stop offset="1" stop-color="#ece1e4"/>
+    </linearGradient>
+    <linearGradient id="reflection" x2="0" y2="100%">
+      <stop stop-color="#fff7f5" stop-opacity=".68"/>
+      <stop offset="1" stop-color="#f6e9eb" stop-opacity="0"/>
+    </linearGradient>
+  </defs>
+  <rect x="88" y="103" width="848" height="846" rx="208" fill="#28202f" opacity=".26"/>
+  <g clip-path="url(#tile)">
+    <path d="M84 84h856v856H84z" fill="url(#glass)"/>
+    <path d="M84 84h856v570H84z" fill="url(#sky)"/>
+    <path d="M84 580h856v4H84z" fill="#fff3f1" opacity=".45"/>
+    <path d="M170 644h684M249 681h526" stroke="#efe5e9" stroke-width="4" stroke-linecap="round" opacity=".16"/>
+    <g fill="#382a47" opacity=".22" transform="translate(0 7)">
+      <rect x="308" y="425" width="52" height="113" rx="26"/>
+      <rect x="397" y="344" width="52" height="194" rx="26"/>
+      <rect x="486" y="280" width="52" height="258" rx="26"/>
+      <rect x="575" y="344" width="52" height="194" rx="26"/>
+      <rect x="664" y="425" width="52" height="113" rx="26"/>
+    </g>
+    <g fill="url(#wave)">
+      <rect x="308" y="425" width="52" height="113" rx="26"/>
+      <rect x="397" y="344" width="52" height="194" rx="26"/>
+      <rect x="486" y="280" width="52" height="258" rx="26"/>
+      <rect x="575" y="344" width="52" height="194" rx="26"/>
+      <rect x="664" y="425" width="52" height="113" rx="26"/>
+    </g>
+    <g fill="url(#reflection)">
+      <rect x="312" y="606" width="44" height="47" rx="22"/>
+      <rect x="401" y="606" width="44" height="91" rx="22"/>
+      <rect x="490" y="606" width="44" height="126" rx="22"/>
+      <rect x="579" y="606" width="44" height="91" rx="22"/>
+      <rect x="668" y="606" width="44" height="47" rx="22"/>
+    </g>
+  </g>
+</svg>

@@ -1,0 +1,226 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>VoiceReader</title>
+<link rel="icon" type="image/svg+xml" href="/icon.svg">
+<link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <div class="app-shell">
+    <!-- 顶部品牌与窗口操作栏 -->
+    <header class="topbar">
+      <div class="brand">
+        <img src="/icon.svg" alt="VoiceReader" class="brand-icon">
+        <div class="brand-title">VoiceReader</div>
+      </div>
+      <div id="waveform" class="waveform" role="img" aria-label="朗读状态"></div>
+      <button class="mac-btn subtle-btn" id="btnDesktopCard" onclick="notifyNative('showDesktopCard')" hidden>切换为桌面卡片</button>
+    </header>
+
+    <button type="button" id="compactWave" class="compact-wave" aria-label="展开完整窗口" title="双击展开完整窗口">
+      <span class="waveform" aria-hidden="true"></span>
+    </button>
+
+    <div class="compact-ticker">
+      <div class="ticker-viewport" id="tickerViewport">
+        <span id="tickerText" class="ticker-text"></span>
+      </div>
+    </div>
+
+    <!-- 卡片 2：核心播放控制与音色参数 -->
+    <section class="mac-card player-card">
+      <div class="primary-controls">
+        <button id="btnClearCurrent" class="clear-current" type="button" title="清空并移入历史朗读" aria-label="清空并移入历史朗读" hidden>
+          <svg class="btn-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" aria-hidden="true"><path d="m5 5 14 14M19 5 5 19"/></svg>
+        </button>
+        <button id="btnPlay" class="mac-btn primary" aria-label="朗读" title="朗读" onclick="playButtonAction()">
+          <svg class="btn-svg play-icon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 5.14v14l11-7-11-7z"/></svg>
+          <svg class="btn-svg play-stop-icon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="6" y="5" width="4" height="14" rx="1.2"/><rect x="14" y="5" width="4" height="14" rx="1.2"/></svg>
+          <span id="btnPlayLabel">朗读</span>
+          <kbd>⌥A</kbd>
+        </button>
+
+        <button id="btnReplay" class="mac-btn purple" aria-label="重读" title="重读" onclick="replayAll()">
+          <svg class="btn-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/>
+          </svg>
+          <span>重读</span>
+          <kbd>⌥D</kbd>
+        </button>
+        <label class="mac-switch reading-queue-switch">
+          <input type="checkbox" id="queueReading" onchange="saveSettings('queue_reading')">
+          <span class="slider"></span>
+          <span class="switch-text">朗读排队</span>
+        </label>
+      </div>
+
+      <div class="secondary-controls">
+        <button id="btnImportPaste" class="mac-btn import-btn" onclick="importClipboard()">
+          <svg class="btn-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="8" y="2" width="8" height="4" rx="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><path d="M12 11v6"/><path d="m9 14 3 3 3-3"/>
+          </svg>
+          <span class="import-label">导入粘贴</span>
+          <kbd>⌥F</kbd>
+        </button>
+      </div>
+
+      <div id="errorBox" class="error-banner" role="status"></div>
+
+      <!-- 音色与语速 -->
+      <div class="voice-bar">
+        <select id="voiceSelect" aria-label="已授权语音包" disabled><option>无</option></select>
+        <div class="rate-box">
+          <span id="rateLabel" class="rate-val">+30%</span>
+          <input type="range" id="rateRange" min="-30" max="50" step="5" value="30" oninput="updateRateLabel()" onchange="saveSettings('rate')">
+        </div>
+        <button class="mac-btn subtle-btn" onclick="testVoice()">试听</button>
+      </div>
+    </section>
+
+    <section class="mac-card content-card" aria-label="朗读文稿">
+      <div class="segmented-bar">
+        <span id="sourceBadge" class="source-pill" hidden></span>
+        <div class="segmented" aria-label="朗读文稿视图">
+          <button class="seg-btn active" data-tab="chunks" aria-pressed="true" onclick="switchTab('chunks')">朗读区</button>
+          <button class="seg-btn" data-tab="queue" aria-pressed="false" onclick="switchTab('queue')">朗读排队</button>
+          <button class="seg-btn" data-tab="history" aria-pressed="false" onclick="switchTab('history')">历史朗读</button>
+        </div>
+        <span id="charCount" class="meta-hint" hidden>
+          <span id="characterCount">0 字</span><span id="segmentCount">0 段</span>
+        </span>
+      </div>
+
+      <div id="tab-chunks" class="tab-panel active">
+        <p class="reading-hint meta-hint">文本会自动分段，可点击任一段开始朗读。</p>
+        <div id="chunkList" class="chunk-list">
+          <div class="empty-state">暂无朗读内容</div>
+        </div>
+      </div>
+
+      <div id="tab-queue" class="tab-panel">
+        <p id="queueCount" class="meta-hint reading-hint" aria-live="polite"></p>
+        <ol id="readingQueue" class="history-list reading-queue"></ol>
+        <p id="queueFeedback" class="history-feedback" role="status"></p>
+      </div>
+
+      <div id="tab-history" class="tab-panel">
+        <div id="historyList" class="history-list">
+          <div class="empty-state">暂无历史记录</div>
+        </div>
+        <p id="historyFeedback" class="history-feedback" role="status"></p>
+      </div>
+      <footer class="reading-card-footer">
+        <button type="button" id="clearReadingView" class="mac-btn subtle-btn sm" disabled>清空朗读</button>
+      </footer>
+    </section>
+  </div>
+
+  <div id="featureDock" class="feature-dock">
+    <section class="mac-card feature-panel connection-panel" id="aiConnections" aria-label="已连接软件" tabindex="-1" hidden>
+      <ul id="integrationList" class="connection-list" aria-label="已登记的软件" hidden></ul>
+      <p id="integrationHelp" class="meta-hint"></p>
+      <p id="integrationFeedback" class="meta-hint" role="status"></p>
+    </section>
+    <section class="mac-card feature-panel prompt-panel" id="connectionPromptPanel" aria-label="连接提示词" tabindex="-1" hidden>
+      <label for="integrationPrompt">提示词：（粘贴到你希望自动朗读的软件由该软件确认入口并引导授权）</label>
+      <textarea id="integrationPrompt" readonly></textarea>
+      <button type="button" id="copyIntegrationPrompt" class="mac-btn subtle-btn sm" aria-live="polite" disabled>复制提示词</button>
+    </section>
+
+    <section class="mac-card feature-panel audio-storage-panel" id="audioStorage" aria-labelledby="showAudioStorage" tabindex="-1" hidden>
+      <div class="audio-storage-header">
+        <p id="audioStorageSummary">正在读取本机缓存…</p>
+        <button type="button" class="mac-btn subtle-btn sm" id="clearAudioStorage" disabled>清空音频缓存</button>
+      </div>
+      <p id="audioStorageLimit" class="meta-hint"></p>
+      <p id="audioStorageFeedback" class="meta-hint" role="status" hidden></p>
+      <ul id="audioStorageFiles" class="audio-storage-list"></ul>
+    </section>
+
+    <p id="speechRequirement" class="speech-requirement" role="status" hidden>需要拥有至少一个语音包，VoiceReader 才可正常朗读</p>
+    <section class="mac-card feature-panel speech-panel" id="speechPanel" aria-labelledby="showSpeechPanel" tabindex="-1" hidden>
+      <p id="speechStatus" role="status"></p>
+      <div class="speech-source-tabs" role="group" aria-label="语音包来源">
+        <button type="button" data-speech-source="system" aria-pressed="false">本机系统</button>
+        <button type="button" data-speech-source="piper" aria-pressed="false">本机下载</button>
+        <button type="button" data-speech-source="online" aria-pressed="true">在线语音</button>
+      </div>
+      <section data-speech-section="system" hidden>
+        <div class="speech-actions">
+          <button type="button" class="mac-btn subtle-btn sm" id="openSpeechSettings">打开系统设置下载本地音色</button>
+          <button type="button" class="mac-btn subtle-btn sm" id="refreshSystemVoices">刷新系统音色</button>
+        </div>
+        <div id="systemVoiceList"></div>
+      </section>
+      <section data-speech-section="piper" hidden>
+        <section class="speech-provider">
+          <div class="piper-engine-header">
+            <button type="button" id="piperToggle" class="speech-provider-toggle" aria-expanded="true" aria-controls="piperEngineActions">Piper</button>
+            <span id="piperEngineState" class="speech-provider-count"></span>
+          </div>
+          <div id="piperEngineActions">
+            <button type="button" class="mac-btn subtle-btn sm" data-speech-help="piper">下载 Piper</button>
+            <p id="piperInstallHelp" class="meta-hint">安装 Piper 后，VoiceReader 才能解析本机下载的语音包。</p>
+            <button type="button" class="mac-btn subtle-btn sm" id="enablePiper" hidden>启用 Piper</button>
+            <button type="button" class="mac-btn subtle-btn sm" id="disablePiper" title="从 VoiceReader 停用 Piper" hidden>卸载 Piper</button>
+          </div>
+        </section>
+        <button type="button" class="mac-btn subtle-btn sm" id="importVoicePack" disabled>打开文件夹</button>
+        <p class="meta-hint">可导入格式　.onnx 模型、同名 .onnx.json 配置（两个文件放在同一文件夹）。</p>
+        <div id="downloadedVoiceList"></div>
+      </section>
+      <section data-speech-section="online">
+        <section class="speech-provider" data-online-provider="edge">
+          <div class="speech-provider-header">
+            <button type="button" class="speech-provider-toggle" aria-expanded="false" aria-controls="edgeVoiceList">Microsoft Edge</button>
+            <span class="speech-provider-authorized">已授权: 0</span>
+            <button type="button" class="mac-btn subtle-btn sm" data-search-voices>搜寻音色</button>
+          </div>
+          <p class="speech-provider-count">0 个音色</p>
+          <div class="speech-provider-body" id="edgeVoiceList" hidden>
+            <p class="speech-provider-error" role="status" hidden></p>
+            <div data-online-voices></div>
+          </div>
+        </section>
+        <form id="websiteVoiceQuery">
+          <input type="url" id="websiteVoiceUrl" aria-label="语音网站网址" placeholder="https://…" required>
+          <button type="submit" class="mac-btn subtle-btn sm">查询</button>
+        </form>
+        <p class="meta-hint">可解析格式　JSON 音色目录、MP3 音频。请提供支持该格式的网站，获得授权后使用。</p>
+        <p id="websiteVoiceError" class="meta-hint" role="status" hidden></p>
+        <div id="websiteVoiceSources"></div>
+        <template id="websiteVoiceSourceTemplate">
+          <section class="speech-provider" data-online-provider>
+            <div class="speech-provider-header">
+              <button type="button" class="speech-provider-toggle" aria-expanded="false"></button>
+              <span class="speech-provider-authorized"></span>
+              <button type="button" class="mac-btn subtle-btn sm" data-search-voices>搜寻音色</button>
+            </div>
+            <p class="speech-provider-count"></p>
+            <div class="speech-provider-body" hidden>
+              <p class="speech-provider-error" role="status" hidden></p>
+              <button type="button" class="mac-btn subtle-btn sm" data-website-authorization hidden>打开授权网页</button>
+              <form class="website-voice-token" hidden>
+                <input type="password" aria-label="网站访问令牌" placeholder="网站提供的访问令牌" autocomplete="off" required>
+                <button type="submit" class="mac-btn subtle-btn sm">使用令牌</button>
+              </form>
+              <div data-online-voices></div>
+            </div>
+          </section>
+        </template>
+      </section>
+    </section>
+
+    <nav class="feature-nav" aria-label="功能">
+      <button type="button" id="showConnections" aria-expanded="false" aria-controls="aiConnections">已连接软件</button>
+      <button type="button" id="showConnectionPrompt" aria-expanded="false" aria-controls="connectionPromptPanel">连接提示词</button>
+      <button type="button" id="showSpeechPanel" aria-expanded="false" aria-controls="speechPanel">语音包</button>
+      <button type="button" id="showAudioStorage" aria-expanded="false" aria-controls="audioStorage">音频存储</button>
+    </nav>
+  </div>
+
+  <script src="/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,44 @@
+name: macOS source installation
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  source-install:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [macos-15, macos-15-intel]
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.10"
+      - run: python3 -m pip install -r requirements.txt
+      - run: python3 -m unittest discover -s tests -v
+      - name: Check frontend, integrations and build scripts
+        run: |
+          node --check frontend/app.js
+          node --check integrations/opencode/index.mjs
+          node --check integrations/opencode/voicereader-v1.js
+          for script in assets/build_icon.sh macos/build_app.sh scripts/install.sh; do
+            bash -n "$script"
+          done
+          plutil -lint macos/Info.plist
+      - name: Install to a clean directory
+        run: |
+          export VOICEREADER_DATA_DIR="$RUNNER_TEMP/VoiceReader data"
+          bash scripts/install.sh --app-dir "$RUNNER_TEMP/VoiceReader apps" --no-launch
+          codesign --verify "$RUNNER_TEMP/VoiceReader apps/VoiceReader.app"
+          "$VOICEREADER_DATA_DIR/venv/bin/python3" -m edge_tts --version
+      - name: Verify the self-contained runtime
+        run: |
+          python3 -m pip install pyinstaller==6.16.0
+          bash macos/build_app.sh --standalone
+          codesign --verify --deep --strict build/VoiceReader.app
+          build/VoiceReader.app/Contents/Resources/runtime/VoiceReaderBackend --edge-tts --version
