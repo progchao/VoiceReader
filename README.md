@@ -4,16 +4,7 @@
   <p><strong>开源 macOS 桌面朗读工具</strong> · 复制任意文字一键朗读，支持兼容 AI 工具回复完成自动朗读</p>
 
   <p>
-    <a href="https://github.com/progchao/VoiceReader/releases/latest">
-      <img src="https://img.shields.io/github/v/release/progchao/VoiceReader?style=flat-square&label=最新版本&color=2563eb" alt="最新版本" />
-    </a>
-    <img src="https://img.shields.io/badge/macOS-12%2B%20(Apple%20Silicon%20%26%20Intel)-111827?style=flat-square&logo=apple&logoColor=white" alt="macOS 12+" />
-    <a href="https://github.com/progchao/VoiceReader/actions/workflows/ci.yml">
-      <img src="https://img.shields.io/github/actions/workflow/status/progchao/VoiceReader/ci.yml?style=flat-square&label=构建检查" alt="CI 状态" />
-    </a>
-    <a href="LICENSE">
-      <img src="https://img.shields.io/github/license/progchao/VoiceReader?style=flat-square&label=协议&color=7c3aed" alt="MIT 协议" />
-    </a>
+    <code>macOS 12+</code> &nbsp;·&nbsp; <code>Apple Silicon &amp; Intel</code> &nbsp;·&nbsp; <a href="https://github.com/progchao/VoiceReader/releases/latest"><code>最新版本</code></a> &nbsp;·&nbsp; <a href="LICENSE"><code>MIT 协议</code></a>
   </p>
 
   <p>
