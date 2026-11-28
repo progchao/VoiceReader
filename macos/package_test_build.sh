@@ -19,12 +19,17 @@ if [[ "$MAC_ARCH" != "$(lipo -archs "$RESOURCES/runtime/VoiceReaderBackend")" ]]
 fi
 codesign --verify --deep --strict "$APP"
 VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$APP/Contents/Info.plist")"
-PACKAGE="VoiceReader-v$VERSION-macos-$MAC_ARCH-test"
+case "$MAC_ARCH" in
+  arm64) ARCH_LABEL="apple-silicon" ;;
+  x86_64) ARCH_LABEL="intel" ;;
+  *) echo "不支持的架构：$MAC_ARCH" >&2; exit 1 ;;
+esac
+PACKAGE="VoiceReader-$VERSION-mac-$ARCH_LABEL"
 STAGING="$(mktemp -d)"
 trap 'rm -rf "$STAGING"' EXIT
 mkdir "$STAGING/$PACKAGE"
 ditto "$APP" "$STAGING/$PACKAGE/VoiceReader.app"
-cp "$SCRIPT_DIR/TEST-BUILD.md" "$STAGING/$PACKAGE/安装说明.md"
+cp "$SCRIPT_DIR/INSTALL.md" "$STAGING/$PACKAGE/安装说明.md"
 ditto "$RESOURCES/THIRD-PARTY" "$STAGING/$PACKAGE/THIRD-PARTY"
 if [[ -n "${VOICEREADER_RUNTIME_NOTICES_DIR:-}" ]]; then
   ditto "$VOICEREADER_RUNTIME_NOTICES_DIR" "$STAGING/$PACKAGE/THIRD-PARTY/Python-Runtime"

@@ -45,6 +45,6 @@ jobs:
           bash macos/package_test_build.sh "$RUNNER_TEMP/VoiceReader packages"
       - uses: actions/upload-artifact@v4
         with:
-          name: VoiceReader-test-${{ matrix.runner }}
+          name: VoiceReader-${{ matrix.runner }}
           path: ${{ runner.temp }}/VoiceReader packages/*.zip
           if-no-files-found: error
