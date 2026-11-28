@@ -2,7 +2,11 @@
 
 VoiceReader 是一款 macOS 朗读工具。复制任意应用中的文字，就能通过桌面卡片或全局快捷键开始朗读。支持的 AI 工具可以通过本机 Hook 在回复完成时直接同步文本。
 
-目前提供源码安装。使用 macOS 系统音色可以离线朗读。在线音色、Piper 和 AI 自动朗读均可按需配置。版本变更见[更新记录](CHANGELOG.md)。
+使用 macOS 系统音色可以离线朗读。在线音色、Piper 和 AI 自动朗读均可按需配置。版本变更见[更新记录](CHANGELOG.md)。
+
+## 预编译测试版
+
+在 [GitHub Releases](https://github.com/progchao/VoiceReader/releases) 选择与你的 Mac 对应的测试包。解压后，将 `VoiceReader.app` 拖到「应用程序」并打开。[首次打开与权限说明](macos/TEST-BUILD.md)
 
 ## 从源码安装
 
@@ -152,7 +156,7 @@ bash macos/build_app.sh
 codesign --verify build/VoiceReader.app
 ```
 
-Node.js 仅用于检查前端脚本。构建结果在 `build/VoiceReader.app`。源码构建使用本地临时签名，常规构建的 Python 依赖由安装脚本配置。可用下列命令构建自带运行环境的本机架构测试包。公开分发前需补全随包依赖的许可资料，再进行 Developer ID 签名和公证。
+Node.js 仅用于检查前端脚本。构建结果在 `build/VoiceReader.app`。源码构建使用临时签名，常规构建的 Python 依赖由安装脚本配置。可用下列命令构建自带运行环境的本机架构测试包。第三方许可和预编译包发布流程见贡献指南。
 
 ```bash
 python3 -m pip install -r requirements.txt pyinstaller==6.16.0

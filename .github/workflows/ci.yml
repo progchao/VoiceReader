@@ -26,7 +26,7 @@ jobs:
           node --check frontend/app.js
           node --check integrations/opencode/index.mjs
           node --check integrations/opencode/voicereader-v1.js
-          for script in assets/build_icon.sh macos/build_app.sh scripts/install.sh; do
+          for script in assets/build_icon.sh macos/build_app.sh macos/package_test_build.sh scripts/install.sh; do
             bash -n "$script"
           done
           plutil -lint macos/Info.plist
@@ -42,3 +42,9 @@ jobs:
           bash macos/build_app.sh --standalone
           codesign --verify --deep --strict build/VoiceReader.app
           build/VoiceReader.app/Contents/Resources/runtime/VoiceReaderBackend --edge-tts --version
+          bash macos/package_test_build.sh "$RUNNER_TEMP/VoiceReader packages"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: VoiceReader-test-${{ matrix.runner }}
+          path: ${{ runner.temp }}/VoiceReader packages/*.zip
+          if-no-files-found: error

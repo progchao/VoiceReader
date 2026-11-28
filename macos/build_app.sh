@@ -7,6 +7,7 @@ BUILD_DIR="$ROOT_DIR/build"
 APP_BUNDLE="$BUILD_DIR/VoiceReader.app"
 
 STANDALONE=false
+NATIVE_ARCH="$(uname -m)"
 if [[ "${1:-}" == --standalone && $# == 1 ]]; then
   STANDALONE=true
 elif (( $# )); then
@@ -16,6 +17,14 @@ fi
 
 mkdir -p "$BUILD_DIR"
 
+if $STANDALONE; then
+  BUILD_PYTHON="${VOICEREADER_BUILD_PYTHON:-python3}"
+  if ! NATIVE_ARCH="$("$BUILD_PYTHON" -c 'import platform, PyInstaller, edge_tts, tomlkit; print(platform.machine())')"; then
+    echo "独立构建需要 PyInstaller、edge-tts 和 tomlkit。" >&2
+    exit 1
+  fi
+fi
+
 echo "[1/4] 生成纯矢量 AppIcon.icns..."
 bash "$ROOT_DIR/assets/build_icon.sh"
 
@@ -23,7 +32,7 @@ echo "[2/4] 编译原生 macOS 应用壳 (Cocoa + WKWebView + Carbon Hotkeys)...
 rm -rf "$APP_BUNDLE"
 mkdir -p "$APP_BUNDLE/Contents/MacOS" "$APP_BUNDLE/Contents/Resources"
 
-clang -fobjc-arc -O2 -mmacosx-version-min=12.0 \
+clang -arch "$NATIVE_ARCH" -fobjc-arc -O2 -mmacosx-version-min=12.0 \
   -framework Cocoa \
   -framework WebKit \
   -framework UniformTypeIdentifiers \
@@ -45,23 +54,16 @@ find "$APP_BUNDLE/Contents/Resources" -type d -name __pycache__ -prune -exec rm 
 chmod +x "$APP_BUNDLE/Contents/Resources/backend/server.py"
 
 if $STANDALONE; then
-  BUILD_PYTHON="${VOICEREADER_BUILD_PYTHON:-python3}"
-  if ! "$BUILD_PYTHON" -c 'import PyInstaller, edge_tts, tomlkit'; then
-    echo "独立构建需要 PyInstaller、edge-tts 和 tomlkit。" >&2
-    exit 1
-  fi
   RUNTIME_BUILD="$(mktemp -d "$BUILD_DIR/runtime.XXXXXX")"
   trap 'rm -rf "$RUNTIME_BUILD"' EXIT
   "$BUILD_PYTHON" -m PyInstaller --onedir --noconfirm --name VoiceReaderBackend \
+    --target-architecture "$NATIVE_ARCH" --additional-hooks-dir "$SCRIPT_DIR/pyinstaller-hooks" \
     --recursive-copy-metadata edge-tts --copy-metadata tomlkit --copy-metadata pyinstaller \
     --paths "$ROOT_DIR" --distpath "$RUNTIME_BUILD/dist" \
     --workpath "$RUNTIME_BUILD/work" --specpath "$RUNTIME_BUILD" \
     "$ROOT_DIR/backend/server.py"
   ditto "$RUNTIME_BUILD/dist/VoiceReaderBackend" "$APP_BUNDLE/Contents/Resources/runtime"
-  PYTHON_LICENSE="$("$BUILD_PYTHON" -c 'import sysconfig; from pathlib import Path; print(Path(sysconfig.get_path("stdlib")) / "LICENSE.txt")')"
-  if [[ -f "$PYTHON_LICENSE" ]]; then
-    cp "$PYTHON_LICENSE" "$APP_BUNDLE/Contents/Resources/Python-LICENSE.txt"
-  fi
+  "$BUILD_PYTHON" "$SCRIPT_DIR/collect_runtime_notices.py" "$APP_BUNDLE/Contents/Resources"
 fi
 
 echo "[4/4] 执行 Ad-hoc 签名…"
