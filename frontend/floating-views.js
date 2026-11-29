@@ -17,12 +17,21 @@ const petActions = document.getElementById("petActions");
 const petWaveform = petCore.querySelector(".waveform");
 const petPlay = document.getElementById("petPlay");
 const petReplay = document.getElementById("petReplay");
-const petImport = document.getElementById("petImport");
+const petButtons = [petCore, petPlay, petReplay];
+const compactSurface = document.body;
 let petPlaybackActivity = 0;
 let petAudibleJob;
-let petPlaybackPollTimer;
-let petPlaybackPollGeneration = 0;
 let petRestoring = false;
+let petClickTimer;
+let petDoubleClickMs = 500;
+let floatingPollTimer;
+let floatingPollGeneration = 0;
+let floatingReading;
+let floatingFrame;
+let waterLevel = 0;
+let fullFramePending = false;
+let floatingPointerInside = false;
+let floatingPreviewText = "";
 const windowReturnHint = document.getElementById("windowReturnHint");
 let windowReturnHintTimer;
 
@@ -44,8 +53,7 @@ function showWindowReturnHint(show) {
 
 function setDesktopCardMode(compact) {
   if (!compact) clearTimeout(compactLineTimer);
-  petPlaybackPollGeneration++;
-  clearTimeout(petPlaybackPollTimer);
+  stopFloatingReading();
   document.body.classList.remove("desktop-pet");
   desktopPet.hidden = true;
   document.body.classList.toggle("desktop-card", compact);
@@ -54,10 +62,15 @@ function setDesktopCardMode(compact) {
   showWindowReturnHint(Boolean(nativeApp) && !compact);
   window.scrollTo(0, 0);
   if (latestStatus) renderStatus(latestStatus);
-  if (compact) closeFeaturePanel(false);
+  if (compact) {
+    closeFeaturePanel(false);
+    pollFloatingReading(floatingPollGeneration);
+  }
 }
 
-function setDesktopPetMode(edge, opensRight) {
+function setDesktopPetMode(edge, opensRight, doubleClickMs) {
+  stopFloatingReading();
+  petDoubleClickMs = doubleClickMs;
   clearTimeout(compactLineTimer);
   showWindowReturnHint(false);
   document.body.classList.remove("desktop-card");
@@ -71,7 +84,7 @@ function setDesktopPetMode(edge, opensRight) {
   closeFeaturePanel(false);
   window.scrollTo(0, 0);
   if (latestStatus) renderStatus(latestStatus);
-  pollDesktopPetPlayback(++petPlaybackPollGeneration);
+  pollFloatingReading(floatingPollGeneration);
 }
 
 function reportDesktopPetPlayback(data) {
@@ -82,14 +95,108 @@ function reportDesktopPetPlayback(data) {
   notifyNative("desktopPetReadingStarted", first);
 }
 
-async function pollDesktopPetPlayback(generation) {
+function stopFloatingReading() {
+  floatingPollGeneration++;
+  clearTimeout(floatingPollTimer);
+  clearTimeout(petClickTimer);
+  cancelAnimationFrame(floatingFrame);
+  floatingFrame = null;
+  floatingReading = null;
+  fullFramePending = false;
+  waterLevel = 0;
+  drawReadingWater(0, 0);
+  setFloatingPointer(false, false);
+}
+
+async function pollFloatingReading(generation) {
   try {
-    const status = await api("/api/playback-activity");
-    if (generation === petPlaybackPollGeneration && !desktopPet.hidden) reportDesktopPetPlayback(status);
+    const status = await api("/api/floating-reading");
+    if (generation !== floatingPollGeneration) return;
+    const previous = floatingReading;
+    if (previous?.document_id !== status.document_id && status.state !== "playing") waterLevel = 0;
+    if (status.state === "playing" && status.job !== previous?.last_audible_job &&
+        (previous?.starting || previous?.document_id !== status.document_id)) {
+      fullFramePending = Boolean(previous);
+    }
+    const received = performance.now();
+    const loadedAt = status.state === "idle" && status.total && !status.completed && previous
+      ? (previous.document_id === status.document_id ? previous.loadedAt : received) : undefined;
+    floatingReading = { ...status, received, loadedAt };
+    if (!desktopPet.hidden) reportDesktopPetPlayback(status);
+    syncFloatingPreview();
+    floatingFrame ??= requestAnimationFrame(animateReadingWater);
   } catch {}
-  if (generation === petPlaybackPollGeneration && !desktopPet.hidden) {
-    petPlaybackPollTimer = setTimeout(() => pollDesktopPetPlayback(generation), 160);
+  if (generation === floatingPollGeneration) {
+    floatingPollTimer = setTimeout(() => pollFloatingReading(generation), 60);
   }
+}
+
+// Each face samples the same softly feathered, tilting surface in window coordinates.
+function drawReadingWater(level, tilt) {
+  const pet = !desktopPet.hidden;
+  const frame = pet ? petCore.getBoundingClientRect() : compactSurface.getBoundingClientRect();
+  const bounds = petButtons.map(button => button.getBoundingClientRect());
+  const height = frame.height || 1;
+  const pivotX = frame.left + frame.width / 2;
+  const edgeY = frame.top - 11 + (1 - level) * (height + 22);
+  const angle = tilt * Math.PI / 180;
+  const surfaces = pet ? petButtons : [compactSurface];
+  surfaces.forEach((surface, index) => {
+    const rect = pet ? bounds[index] : frame;
+    const centerX = rect.left + rect.width / 2;
+    const centerY = rect.top + rect.height / 2;
+    const offset = (edgeY - centerY) * Math.cos(angle) + (centerX - pivotX) * Math.sin(angle);
+    surface.style.setProperty("--reading-water-angle", `${180 + tilt}deg`);
+    surface.style.setProperty("--reading-water-edge", `${offset}px`);
+    surface.classList.toggle("has-reading-fill", level > 0);
+  });
+  if (pet) compactSurface.classList.remove("has-reading-fill");
+}
+
+function animateReadingWater(now) {
+  floatingFrame = null;
+  const reading = floatingReading;
+  const age = Math.max(0, now - reading.received) / 1000;
+  let target = 0;
+  let tilt = 0;
+  if (reading.starting) {
+    const fraction = Math.max(0, (reading.waited + age) / Math.max(.12, reading.startup_average));
+    target = Math.max(waterLevel, .96 * (1 - Math.exp(-2.75 * fraction)));
+  } else if (reading.loadedAt !== undefined) {
+    target = .36 * (1 - Math.exp(-(now - reading.loadedAt) / 300));
+  } else if (fullFramePending) {
+    target = 1;
+    fullFramePending = false;
+  } else if (reading.total && ["playing", "paused", "generating"].includes(reading.state)) {
+    const elapsed = reading.elapsed + (reading.state === "playing" ? age : 0);
+    const segment = reading.duration ? Math.min(1, elapsed / reading.duration) : 0;
+    target = Math.max(0, 1 - (reading.index + segment) / reading.total);
+    if (reading.state === "playing" && !reduceMotion.matches) {
+      tilt = 7 * Math.sin(now / 360) * Math.min(1, target * 7, (1 - target) * 7);
+    }
+  }
+  if (!target && waterLevel < .003) waterLevel = 0;
+  else if (target === 1 || reduceMotion.matches) waterLevel = target;
+  else waterLevel += (target - waterLevel) * (reading.starting ? .36 : .25);
+  drawReadingWater(waterLevel, tilt);
+  if (reading.starting || reading.state === "playing" || Math.abs(target - waterLevel) > .002) {
+    floatingFrame = requestAnimationFrame(animateReadingWater);
+  }
+}
+
+function setFloatingPointer(inside, clipboardText) {
+  floatingPointerInside = inside;
+  petCore.classList.toggle("has-clipboard-hover", !desktopPet.hidden && inside && clipboardText);
+  syncFloatingPreview();
+}
+
+function syncFloatingPreview() {
+  if (floatingPointerInside && floatingReading?.state === "generating" && !floatingReading.starting) return;
+  const text = floatingPointerInside ? floatingReading?.chunk || "" : "";
+  if (text === floatingPreviewText) return;
+  floatingPreviewText = text;
+  const color = getComputedStyle(document.documentElement).getPropertyValue("--reading-surface-color").trim();
+  notifyNative("floatingReadingPreview", { text, color });
 }
 
 function setDesktopPetPlacement(edge, opensRight) {
@@ -98,6 +205,8 @@ function setDesktopPetPlacement(edge, opensRight) {
 }
 
 function setDesktopPetDragging() {
+  clearTimeout(petClickTimer);
+  setFloatingPointer(false, false);
   desktopPet.classList.add("is-dragging");
   petScene.getAnimations().forEach(animation => animation.cancel());
   petCore.querySelector(".pet-face").getAnimations()
@@ -174,12 +283,18 @@ async function returnFromDesktopPet() {
 }
 
 petCore.addEventListener("click", event => {
-  playPetClickFeedback(petCore);
-  if (event.detail === 0) returnFromDesktopPet();
+  petCore.classList.remove("has-clipboard-hover");
+  const feedback = playPetClickFeedback(petCore);
+  clearTimeout(petClickTimer);
+  if (event.detail === 1) {
+    petClickTimer = setTimeout(() => notifyNative("desktopPetImport"), petDoubleClickMs + 25);
+  } else if (event.detail === 0) {
+    Promise.resolve(feedback?.finished).catch(() => {}).then(() => notifyNative("desktopPetImport"));
+  }
 });
 petCore.addEventListener("dblclick", returnFromDesktopPet);
 
-for (const button of [petCore, petPlay, petReplay, petImport]) {
+for (const button of petButtons) {
   const face = button.querySelector(".pet-face");
   button.addEventListener("pointerenter", event => {
     if (event.pointerType !== "mouse" || button.disabled || reduceMotion.matches ||

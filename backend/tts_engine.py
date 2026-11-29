@@ -329,6 +329,8 @@ class TTSManager:
         self.playback_elapsed = 0.0
         self.playback_activity = 0
         self.last_audible_job: int | None = None
+        self.reading_started_at = 0.0
+        self.reading_start_delays: deque[float] = deque(maxlen=12)
         self.active_voice = ""
         self.protected_audio: Counter[Path] = Counter()
         self.active_gen_procs: set = set()
@@ -1240,6 +1242,7 @@ class TTSManager:
         self.reading_error = False
         self.idle_deadline = None
         self.state = "generating"
+        self.reading_started_at = time.monotonic()
         self.active_voice = voice_id if self.retained_audio is None else ""
         self._persist_checkpoint_locked()
 
@@ -1658,6 +1661,7 @@ class TTSManager:
                     self.playback_started = time.monotonic()
                     self.state = "playing"
                     if self.last_audible_job != my_job:
+                        self.reading_start_delays.append(self.playback_started - self.reading_started_at)
                         self.last_audible_job = my_job
                         self.playback_activity += 1
                     self.last_error = playback_notice
@@ -1724,6 +1728,29 @@ class TTSManager:
             return {
                 "playback_activity": self.playback_activity,
                 "last_audible_job": self.last_audible_job,
+            }
+
+    def floating_reading_status(self) -> dict:
+        with self.lock:
+            active = self.state in ("playing", "paused")
+            starting = self.state == "generating" and self.last_audible_job != self.job_id
+            return {
+                "state": self.state,
+                "document_id": self.current_document_id,
+                "job": self.job_id,
+                "completed": self.completed,
+                "starting": starting,
+                "waited": time.monotonic() - self.reading_started_at if starting else 0,
+                "startup_average": (sum(self.reading_start_delays) / len(self.reading_start_delays)
+                                    if self.reading_start_delays else 1.0),
+                "playback_activity": self.playback_activity,
+                "last_audible_job": self.last_audible_job,
+                "index": self.current_idx,
+                "total": len(self.chunks),
+                "duration": self.playback_duration if active else 0,
+                "elapsed": self._playback_position_locked() if active else 0,
+                "chunk": self.chunks[self.current_idx] if self.state == "playing"
+                         and 0 <= self.current_idx < len(self.chunks) else "",
             }
 
     def status(self) -> dict:
