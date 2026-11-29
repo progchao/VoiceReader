@@ -118,7 +118,7 @@ class Handler(BaseHTTPRequestHandler):
         path = urlparse(self.path).path
         if path in ("/", "/index.html"):
             self._send_file(FRONTEND_DIR / "index.html")
-        elif path in ("/styles.css", "/app.js"):
+        elif path in ("/styles.css", "/floating-views.css", "/reading-controls.js", "/floating-views.js", "/app.js"):
             self._send_file(FRONTEND_DIR / path.lstrip("/"))
         elif path == "/icon.svg":
             self._send_file(PROJECT_ROOT / "assets" / "icon.svg")
@@ -134,6 +134,8 @@ class Handler(BaseHTTPRequestHandler):
             self._send_json(piper_state())
         elif path == "/api/status":
             self._send_json(MANAGER.status())
+        elif path == "/api/playback-activity":
+            self._send_json(MANAGER.playback_activity_status())
         elif path == "/api/integrations":
             self._send_integrations()
         else:
@@ -359,13 +361,26 @@ class Handler(BaseHTTPRequestHandler):
                 return
             MANAGER.jump_to(idx)
             self._send_json(MANAGER.status())
+        elif path == "/api/reading/retry":
+            document_id = body.get("document_id")
+            chunk_index = body.get("chunk_index")
+            job_id = body.get("job_id")
+            if not isinstance(document_id, str) or not document_id or type(chunk_index) is not int or type(job_id) is not int:
+                self._send_json({"error": "expected a document ID, chunk index and job ID"}, 400)
+                return
+            retry_job = MANAGER.retry_reading(document_id, chunk_index, job_id)
+            self._send_json({**MANAGER.status(), "retry_job_id": retry_job})
         elif path == "/api/document/clear":
             document_id = body.get("document_id")
             if not isinstance(document_id, str) or not document_id:
                 self._send_json({"error": "expected a document ID"}, 400)
                 return
+            advance_queue = body.get("advance_queue", False)
+            if not isinstance(advance_queue, bool):
+                self._send_json({"error": "advance_queue must be a boolean"}, 400)
+                return
             try:
-                MANAGER.clear_document(document_id)
+                MANAGER.clear_document(document_id, advance_queue=advance_queue)
             except OSError:
                 self._send_json({"error": "could not archive the current document"}, 500)
                 return

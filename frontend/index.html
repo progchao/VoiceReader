@@ -6,8 +6,17 @@
 <title>VoiceReader</title>
 <link rel="icon" type="image/svg+xml" href="/icon.svg">
 <link rel="stylesheet" href="/styles.css">
+<link rel="stylesheet" href="/floating-views.css">
 </head>
 <body>
+  <svg class="svg-definitions" width="0" height="0" aria-hidden="true">
+    <symbol id="readingPlayGlyph" viewBox="0 0 24 24"><path d="M8 5.14v14l11-7-11-7z"/></symbol>
+    <symbol id="readingPauseGlyph" viewBox="0 0 24 24"><rect x="6" y="5" width="4" height="14" rx="1.2"/><rect x="14" y="5" width="4" height="14" rx="1.2"/></symbol>
+    <symbol id="readingPasteGlyph" viewBox="0 0 24 24"><rect x="8" y="2" width="8" height="4" rx="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><path d="M12 11v6"/><path d="m9 14 3 3 3-3"/></symbol>
+    <symbol id="readingReplayGlyph" viewBox="0 0 24 24">
+      <path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/>
+    </symbol>
+  </svg>
   <div class="app-shell">
     <!-- 顶部品牌与窗口操作栏 -->
     <header class="topbar">
@@ -16,35 +25,37 @@
         <div class="brand-title">VoiceReader</div>
       </div>
       <div id="waveform" class="waveform" role="img" aria-label="朗读状态"></div>
-      <button class="mac-btn subtle-btn" id="btnDesktopCard" onclick="notifyNative('showDesktopCard')" hidden>切换为桌面卡片</button>
+      <div class="window-actions">
+        <span id="windowReturnHint" class="window-return-hint" hidden>双击返回</span>
+        <button class="mac-btn subtle-btn" id="btnDesktopCard" aria-label="切换为朗读卡" onclick="switchReadingWindow('showDesktopCard', event)" hidden>朗读卡</button>
+        <button class="mac-btn subtle-btn" id="btnDesktopPet" aria-label="切换为朗读球" onclick="switchReadingWindow('showDesktopPet', event)" hidden>朗读球</button>
+      </div>
     </header>
 
-    <button type="button" id="compactWave" class="compact-wave" aria-label="展开完整窗口" title="双击展开完整窗口">
-      <span class="waveform" aria-hidden="true"></span>
-    </button>
-
-    <div class="compact-ticker">
-      <div class="ticker-viewport" id="tickerViewport">
-        <span id="tickerText" class="ticker-text"></span>
+    <div class="compact-text-stage">
+      <div id="compactTextWave" class="waveform compact-text-wave" aria-hidden="true"></div>
+      <div id="compactText" class="compact-text" role="region" aria-label="当前朗读正文"
+           aria-keyshortcuts="Enter" tabindex="0">
+        <div id="compactLines" class="compact-lines"></div>
       </div>
     </div>
+    <button type="button" id="compactClear" class="compact-clear" aria-label="清空朗读区" title="清空朗读区" hidden>
+      <svg class="btn-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg>
+    </button>
 
     <!-- 卡片 2：核心播放控制与音色参数 -->
     <section class="mac-card player-card">
       <div class="primary-controls">
-        <button id="btnClearCurrent" class="clear-current" type="button" title="清空并移入历史朗读" aria-label="清空并移入历史朗读" hidden>
-          <svg class="btn-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" aria-hidden="true"><path d="m5 5 14 14M19 5 5 19"/></svg>
-        </button>
         <button id="btnPlay" class="mac-btn primary" aria-label="朗读" title="朗读" onclick="playButtonAction()">
-          <svg class="btn-svg play-icon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 5.14v14l11-7-11-7z"/></svg>
-          <svg class="btn-svg play-stop-icon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="6" y="5" width="4" height="14" rx="1.2"/><rect x="14" y="5" width="4" height="14" rx="1.2"/></svg>
+          <svg class="btn-svg play-icon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><use href="#readingPlayGlyph"/></svg>
+          <svg class="btn-svg play-stop-icon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><use href="#readingPauseGlyph"/></svg>
           <span id="btnPlayLabel">朗读</span>
           <kbd>⌥A</kbd>
         </button>
 
         <button id="btnReplay" class="mac-btn purple" aria-label="重读" title="重读" onclick="replayAll()">
           <svg class="btn-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-            <path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/>
+            <use href="#readingReplayGlyph"/>
           </svg>
           <span>重读</span>
           <kbd>⌥D</kbd>
@@ -57,9 +68,9 @@
       </div>
 
       <div class="secondary-controls">
-        <button id="btnImportPaste" class="mac-btn import-btn" onclick="importClipboard()">
+        <button id="btnImportPaste" class="mac-btn import-btn" aria-label="导入粘贴" onclick="importClipboard()">
           <svg class="btn-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-            <rect x="8" y="2" width="8" height="4" rx="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><path d="M12 11v6"/><path d="m9 14 3 3 3-3"/>
+            <use href="#readingPasteGlyph"/>
           </svg>
           <span class="import-label">导入粘贴</span>
           <kbd>⌥F</kbd>
@@ -221,6 +232,50 @@
     </nav>
   </div>
 
+  <div class="pet-view" id="desktopPet" hidden>
+    <div class="pet-scene">
+      <button type="button" class="pet-core" id="petCore" aria-label="双击返回完整主页">
+        <span class="pet-face" aria-hidden="true">
+          <span class="waveform" aria-hidden="true"></span>
+        </span>
+      </button>
+      <div class="pet-actions" id="petActions" inert>
+        <button type="button" class="pet-action" id="petPlay" aria-label="朗读" title="朗读" onclick="playButtonAction()">
+          <span class="pet-face" aria-hidden="true">
+            <svg class="btn-svg play-icon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><use href="#readingPlayGlyph"/></svg>
+            <svg class="btn-svg play-stop-icon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><use href="#readingPauseGlyph"/></svg>
+          </span>
+        </button>
+        <button type="button" class="pet-action" id="petReplay" aria-label="重读" title="重读" onclick="replayAll()">
+          <span class="pet-face" aria-hidden="true">
+            <svg class="btn-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <use href="#readingReplayGlyph"/>
+            </svg>
+          </span>
+        </button>
+        <button type="button" class="pet-action" id="petImport" aria-label="导入粘贴" onclick="importClipboard()">
+          <span class="pet-face" aria-hidden="true">
+            <svg class="pet-import-arc" viewBox="0 0 60 60" aria-hidden="true">
+              <path id="petImportArcPath" d="M17.04 17.8 A46.5 46.5 0 0 0 42.2 42.96"/>
+            </svg>
+            <svg class="btn-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <use href="#readingPasteGlyph"/>
+            </svg>
+          </span>
+          <svg class="pet-import-hit" viewBox="0 0 60 60" aria-hidden="true"><use href="#petImportArcPath"/></svg>
+        </button>
+      </div>
+    </div>
+  </div>
+  <template id="readingRetryTemplate">
+    <button type="button" class="reading-retry" aria-label="重试当前段" title="重试当前段">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <use href="#readingReplayGlyph"/>
+      </svg>
+    </button>
+  </template>
+  <script src="/reading-controls.js"></script>
+  <script src="/floating-views.js"></script>
   <script src="/app.js"></script>
 </body>
 </html>

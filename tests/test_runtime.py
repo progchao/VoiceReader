@@ -649,12 +649,53 @@ class RuntimeTests(unittest.TestCase):
             self.assertEqual(manager.current_idx, 2)
             manager.jump_to(1)
             self.assertEqual(manager.current_idx, 1)
+            activity_before = manager.status()["playback_activity"]
+            audible_job = manager.job_id
             worker(manager.job_id, chunks, 1, "+0%", "system", "Tingting")
             self.assertEqual([call.args[1] for call in synth.call_args_list], chunks[1:])
             self.assertEqual(manager.current_idx, 2)
             self.assertTrue(manager.status()["completed"])
+            self.assertEqual(manager.status()["playback_activity"], activity_before + 1)
+            self.assertEqual(manager.playback_activity_status(), {
+                "playback_activity": activity_before + 1, "last_audible_job": audible_job,
+            })
             manager.jump_to(-1)
             self.assertEqual(manager.current_idx, 0)
+
+    def test_reading_retry_restarts_only_the_current_failed_segment(self):
+        manager = tts_engine.TTSManager()
+        manager.load_document("测试重试", record_history=False)
+        with manager.lock:
+            manager.chunks = ["第一段", "失败的第二段", "第三段"]
+            manager.current_idx = 1
+            manager._mark_reading_error_locked("合成测试失败")
+        failed = manager.status()
+        ident = (failed["document_id"], failed["current_idx"], failed["reading_job_id"])
+        with patch.object(tts_engine.threading, "Thread") as worker:
+            manager.play_or_resume()
+            manager.replay()
+            self.assertIsNone(manager.retry_reading("old-document", ident[1], ident[2]))
+            self.assertIsNone(manager.retry_reading(ident[0], 0, ident[2]))
+            self.assertIsNone(manager.retry_reading(ident[0], ident[1], ident[2] - 1))
+            worker.assert_not_called()
+            job = manager.retry_reading(*ident)
+            self.assertGreater(job, ident[2])
+            self.assertIsNone(manager.retry_reading(*ident))
+            worker.assert_called_once()
+            self.assertEqual(worker.call_args.kwargs["args"][:3],
+                             (job, ["第一段", "失败的第二段", "第三段"], 1))
+        self.assertEqual((manager.status()["state"], manager.status()["current_idx"]), ("generating", 1))
+        self.assertFalse(manager.status()["reading_error"])
+
+    def test_unexpected_synthesis_failure_becomes_retryable(self):
+        manager = tts_engine.TTSManager()
+        manager.load_document("测试合成异常", record_history=False)
+        with patch.object(manager, "_synthesize_chunk", side_effect=RuntimeError("test failure")):
+            manager._worker(manager.job_id, manager.chunks, 0, "+0%", "system", "")
+        status = manager.status()
+        self.assertEqual(status["state"], "interrupted")
+        self.assertTrue(status["reading_error"])
+        self.assertEqual(status["current_idx"], 0)
 
     def test_clear_current_archives_only_visible_document_and_preserves_waiting_queue(self):
         manager = tts_engine.TTSManager()
@@ -689,6 +730,25 @@ class RuntimeTests(unittest.TestCase):
         with patch.object(manager, "_worker"):
             manager.play_or_resume()
         self.assertEqual(manager.status()["text"], "留在队列的手动稿")
+
+    def test_clear_and_advance_skips_one_document_and_preserves_manual_playback(self):
+        manager = tts_engine.TTSManager()
+        with patch.object(manager, "_worker"):
+            manager.speak("当前文稿", source="测试")
+            manager.speak("下一条自动朗读", source="测试")
+            manager.ingest_from_app("仅等待手动朗读", source="静音工具")
+            first_id = manager.status()["document_id"]
+            manager.clear_document(first_id, advance_queue=True)
+            manager.clear_document(first_id, advance_queue=True)
+            status = manager.status()
+            self.assertEqual((status["text"], status["state"]), ("下一条自动朗读", "generating"))
+            manager.clear_document(status["document_id"], advance_queue=True)
+            status = manager.status()
+            self.assertEqual((status["text"], status["state"]), ("仅等待手动朗读", "idle"))
+            manager.clear_document(status["document_id"], advance_queue=True)
+            self.assertEqual(manager.status()["text"], "")
+            self.assertEqual([item["text"] for item in config.load_history()],
+                             ["仅等待手动朗读", "下一条自动朗读", "当前文稿"])
 
     def test_cancel_queue_archives_selected_item_and_preserves_active_playback(self):
         manager = tts_engine.TTSManager()

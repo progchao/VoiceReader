@@ -4,7 +4,7 @@
   <p><strong>开源 macOS 桌面朗读工具</strong> · 复制任意文字一键朗读，支持兼容 AI 工具回复完成自动朗读</p>
 
   <p>
-    <code>macOS 12+</code> &nbsp;·&nbsp; <code>Apple Silicon &amp; Intel</code> &nbsp;·&nbsp; <a href="https://github.com/progchao/VoiceReader/releases/latest"><code>最新版本</code></a> &nbsp;·&nbsp; <a href="LICENSE"><code>MIT 协议</code></a>
+    <code>macOS 12+</code> &nbsp;·&nbsp; <code>Apple Silicon &amp; Intel</code> &nbsp;·&nbsp; <a href="https://github.com/progchao/VoiceReader/releases/latest"><code>v0.0.2</code></a> &nbsp;·&nbsp; <a href="LICENSE"><code>MIT 协议</code></a>
   </p>
 
   <p>
@@ -18,8 +18,8 @@
   </p>
 
   <br />
-  <img src="docs/images/desktop-card.png" alt="VoiceReader 桌面浮动卡片" width="240" />
-  <p><sub>桌面浮动卡片（待机状态）· 任意拖动定位，双击顶部声波可展开完整窗口</sub></p>
+  <img src="docs/images/desktop-card.png" alt="VoiceReader 朗读卡" width="240" />
+  <p><sub>朗读卡（待机状态）· 任意拖动定位，双击卡片的非按键区可展开完整窗口</sub></p>
 </div>
 
 ---
@@ -47,7 +47,7 @@
 
 ## 核心功能
 
-- **双形态界面**：支持功能完整的独立主窗口，也可一键切换为极简无边框**桌面浮动卡片**，常驻桌面随时操控。
+- **三形态界面**：支持功能完整的独立主窗口，也可一键切换为极简无边框的**朗读卡**或**朗读球**，常驻桌面随时操控。
 - **多源音色可选**：支持 **macOS 系统音色**（纯离线）、**Microsoft Edge 在线神经音色**、**Piper 本地离线模型**及自定义 HTTPS 音色目录。
 - **防断链与断点续读**：长文本自动分段顺序合成，网络异常中断后按 `⌥A` 直接从中断节点接续朗读，支持点击任意分段跳播。
 - **朗读排队与历史恢复**：朗读期间新收到的回复自动排队依次播放；随时从历史记录恢复朗读，支持本地缓存管理。

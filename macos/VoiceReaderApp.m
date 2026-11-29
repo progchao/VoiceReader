@@ -5,10 +5,35 @@
 #import <QuartzCore/QuartzCore.h>
 #include <math.h>
 
-static NSString *const kCardOrigin = @"desktopCardOrigin";
-static const CGFloat kDesktopCardSize = 172;
+static const CGFloat kDesktopCardWidth = 280;
+static const CGFloat kDesktopCardHeight = 160;
 static const CGFloat kDesktopCardRadius = 22;
+static const CGFloat kPetDiameter = 60;
+static const CGFloat kPetInset = 52;
+static const CGFloat kPetHeight = 132;
+static const CGFloat kPetOvershootRoom = 8;
+static const CGFloat kPetRightControlsRoom = 32;
+static const CGFloat kPetDockDistance = 12;
+static const NSTimeInterval kPetRevealDuration = 1;
 static NSString *const kServerBase = @"http://127.0.0.1:18765";
+static const NSTimeInterval kBackendStartupTimeout = 12.0;
+
+typedef NS_ENUM(NSUInteger, PetEdge) {
+    PetEdgeRight,
+    PetEdgeLeft,
+    PetEdgeFloating,
+};
+
+static CGFloat fitCoordinate(CGFloat position, CGFloat minimum, CGFloat maximum) {
+    return MAX(minimum, MIN(position, maximum));
+}
+
+static NSScreen *screenAtPoint(NSPoint point, NSScreen *fallback) {
+    for (NSScreen *screen in NSScreen.screens) {
+        if (NSPointInRect(point, screen.frame)) return screen;
+    }
+    return fallback ?: NSScreen.mainScreen;
+}
 
 static void postEndpoint(NSString *path) {
     NSString *urlStr = [NSString stringWithFormat:@"%@%@", kServerBase, path];
@@ -83,7 +108,7 @@ static OSStatus hotKeyHandler(EventHandlerCallRef nextHandler, EventRef theEvent
                 self.pendingMouseDown = nil;
                 if (self.dragging) {
                     self.dragging = NO;
-                    [self saveDraggedPosition];
+                    [self constrainToVisibleScreen];
                 } else {
                     [super sendEvent:mouseDown];
                     [super sendEvent:event];
@@ -97,16 +122,77 @@ static OSStatus hotKeyHandler(EventHandlerCallRef nextHandler, EventRef theEvent
     [super sendEvent:event];
 }
 
-- (void)saveDraggedPosition {
-    NSScreen *screen = self.screen;
+- (void)constrainToVisibleScreen {
+    NSScreen *screen = screenAtPoint(NSEvent.mouseLocation, self.screen);
     if (!screen) return;
     NSRect bounds = screen.visibleFrame;
     NSRect frame = self.frame;
     NSPoint origin = NSMakePoint(
-        MAX(NSMinX(bounds), MIN(NSMaxX(bounds) - NSWidth(frame), NSMinX(frame))),
-        MAX(NSMinY(bounds), MIN(NSMaxY(bounds) - NSHeight(frame), NSMinY(frame))));
+        fitCoordinate(NSMinX(frame), NSMinX(bounds), NSMaxX(bounds) - NSWidth(frame)),
+        fitCoordinate(NSMinY(frame), NSMinY(bounds), NSMaxY(bounds) - NSHeight(frame)));
     [self setFrameOrigin:origin];
-    [NSUserDefaults.standardUserDefaults setObject:NSStringFromPoint(origin) forKey:kCardOrigin];
+}
+@end
+
+@interface DesktopPetPanel : NSPanel
+@property (nonatomic, copy) BOOL (^isCorePoint)(NSPoint point);
+@property (nonatomic, copy) void (^onDrag)(NSPoint start, NSPoint point, NSPoint direction, BOOL finished);
+@property (nonatomic, strong) NSEvent *pendingMouseDown;
+@property (nonatomic) NSPoint startMouse;
+@property (nonatomic) NSPoint lastMouse;
+@property (nonatomic) NSPoint dragDirection;
+@property (nonatomic) BOOL dragging;
+@end
+
+@implementation DesktopPetPanel
+- (BOOL)canBecomeKeyWindow { return YES; }
+- (BOOL)canBecomeMainWindow { return NO; }
+- (NSRect)constrainFrameRect:(NSRect)frameRect toScreen:(NSScreen *)screen { return frameRect; }
+
+- (void)sendEvent:(NSEvent *)event {
+    if (event.type == NSEventTypeLeftMouseDown && self.isCorePoint) {
+        NSPoint point = [self convertPointToScreen:event.locationInWindow];
+        if (self.isCorePoint(point)) {
+            [self makeKeyWindow];
+            self.pendingMouseDown = event;
+            self.startMouse = self.lastMouse = point;
+            self.dragDirection = NSZeroPoint;
+            self.dragging = NO;
+            return;
+        }
+    }
+    if (self.pendingMouseDown && event.type == NSEventTypeLeftMouseDragged) {
+        NSPoint point = [self convertPointToScreen:event.locationInWindow];
+        if (self.dragging || hypot(point.x - self.startMouse.x, point.y - self.startMouse.y) >= 4) {
+            NSPoint direction = NSMakePoint(point.x - self.lastMouse.x, point.y - self.lastMouse.y);
+            if (hypot(direction.x, direction.y) >= 1) self.dragDirection = direction;
+            self.lastMouse = point;
+            self.dragging = YES;
+            self.onDrag(self.startMouse, point, self.dragDirection, NO);
+        }
+        return;
+    }
+    if (self.pendingMouseDown && event.type == NSEventTypeLeftMouseUp) {
+        NSEvent *down = self.pendingMouseDown;
+        self.pendingMouseDown = nil;
+        if (self.dragging) {
+            NSPoint point = [self convertPointToScreen:event.locationInWindow];
+            self.dragging = NO;
+            self.onDrag(self.startMouse, point, self.dragDirection, YES);
+            return;
+        }
+        [super sendEvent:down];
+    }
+    [super sendEvent:event];
+}
+@end
+
+@interface VoiceReaderWebView : WKWebView
+@end
+
+@implementation VoiceReaderWebView
+- (BOOL)acceptsFirstMouse:(NSEvent *)event {
+    return [self.window isKindOfClass:DesktopPetPanel.class] || [super acceptsFirstMouse:event];
 }
 @end
 
@@ -114,7 +200,21 @@ static OSStatus hotKeyHandler(EventHandlerCallRef nextHandler, EventRef theEvent
 @property (nonatomic, strong) NSWindow *window;
 @property (nonatomic, strong) WKWebView *webView;
 @property (nonatomic, strong) DesktopCardPanel *cardPanel;
+@property (nonatomic, strong) DesktopPetPanel *petPanel;
+@property (nonatomic, strong) NSTimer *petPointerTimer;
+@property (nonatomic) PetEdge petEdge;
+@property (nonatomic) NSPoint petDragStartCenter;
+@property (nonatomic) NSPoint petFloatingCenter;
+@property (nonatomic) BOOL petOpensRight;
+@property (nonatomic) BOOL petDragActive;
+@property (nonatomic) BOOL petHovered;
+@property (nonatomic) BOOL petControlsVisible;
+@property (nonatomic) BOOL petTucked;
+@property (nonatomic) BOOL petReadingNeedsAttention;
+@property (nonatomic) NSTimeInterval petRevealUntil;
 @property (nonatomic) BOOL pinAfterFullScreen;
+@property (nonatomic) BOOL petAfterFullScreen;
+@property (nonatomic) NSPoint pendingModeLocation;
 @property (nonatomic) BOOL switchingWindows;
 @property (nonatomic, strong) dispatch_source_t terminationSignal;
 @property (nonatomic, strong) NSStatusItem *statusItem;
@@ -153,13 +253,9 @@ static OSStatus hotKeyHandler(EventHandlerCallRef nextHandler, EventRef theEvent
 
 - (void)setupStatusBar {
     self.statusItem = [[NSStatusBar systemStatusBar] statusItemWithLength:NSVariableStatusItemLength];
-    if (@available(macOS 11.0, *)) {
-        NSImage *img = [NSImage imageWithSystemSymbolName:@"waveform" accessibilityDescription:@"VoiceReader"];
-        [img setTemplate:YES];
-        self.statusItem.button.image = img;
-    } else {
-        self.statusItem.button.title = @"VR";
-    }
+    NSImage *image = [NSImage imageWithSystemSymbolName:@"waveform" accessibilityDescription:@"VoiceReader"];
+    [image setTemplate:YES];
+    self.statusItem.button.image = image;
 
     NSMenu *menu = [[NSMenu alloc] init];
     [menu addItemWithTitle:@"展开完整窗口" action:@selector(showMainWindow:) keyEquivalent:@""];
@@ -192,26 +288,21 @@ static OSStatus hotKeyHandler(EventHandlerCallRef nextHandler, EventRef theEvent
     RegisterEventHotKey(kVK_ANSI_F, mod, id4, GetApplicationEventTarget(), 0, &hk4);
 }
 
-- (BOOL)isBackendRunning {
+- (void)checkBackendWithCompletion:(void (^)(BOOL ready))completion {
     NSURL *url = [NSURL URLWithString:[NSString stringWithFormat:@"%@/api/health", kServerBase]];
     NSMutableURLRequest *req = [NSMutableURLRequest requestWithURL:url];
     req.timeoutInterval = 0.6;
-    dispatch_semaphore_t sem = dispatch_semaphore_create(0);
-    __block BOOL ok = NO;
     [[[NSURLSession sharedSession] dataTaskWithRequest:req completionHandler:^(NSData *d, NSURLResponse *r, NSError *e) {
+        BOOL ready = NO;
         if (!e && [(NSHTTPURLResponse *)r statusCode] == 200 && d.length > 0) {
             id payload = [NSJSONSerialization JSONObjectWithData:d options:0 error:NULL];
-            ok = [payload isKindOfClass:NSDictionary.class] && [payload[@"app"] isEqual:@"VoiceReader"];
+            ready = [payload isKindOfClass:NSDictionary.class] && [payload[@"app"] isEqual:@"VoiceReader"];
         }
-        dispatch_semaphore_signal(sem);
+        dispatch_async(dispatch_get_main_queue(), ^{ completion(ready); });
     }] resume];
-    dispatch_semaphore_wait(sem, dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.8 * NSEC_PER_SEC)));
-    return ok;
 }
 
-- (BOOL)ensureBackendRunning {
-    if ([self isBackendRunning]) return YES;
-
+- (BOOL)launchBackend {
     NSString *resDir = [[NSBundle mainBundle] resourcePath];
     NSString *serverPath = [resDir stringByAppendingPathComponent:@"backend/server.py"];
     NSFileManager *files = [NSFileManager defaultManager];
@@ -236,12 +327,28 @@ static OSStatus hotKeyHandler(EventHandlerCallRef nextHandler, EventRef theEvent
         return NO;
     }
     self.backendTask = task;
+    return YES;
+}
 
-    for (int i = 0; i < 20 && task.running; i++) {
-        if ([self isBackendRunning]) return YES;
-        [NSThread sleepForTimeInterval:0.12];
-    }
-    return NO;
+- (void)showBackendError {
+    [self.webView loadHTMLString:@"<!doctype html><meta charset=utf-8><p style='font:16px -apple-system;padding:24px'>无法连接 VoiceReader 服务。请退出后重新打开。若仍然失败，请检查端口 18765。</p>" baseURL:nil];
+}
+
+- (void)loadReaderPage {
+    [self.webView loadRequest:[NSURLRequest requestWithURL:[NSURL URLWithString:kServerBase]]];
+}
+
+- (void)waitForBackendUntil:(NSTimeInterval)deadline {
+    [self checkBackendWithCompletion:^(BOOL ready) {
+        if (ready) {
+            [self loadReaderPage];
+        } else if (self.backendTask.running && NSProcessInfo.processInfo.systemUptime < deadline) {
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.2 * NSEC_PER_SEC)),
+                           dispatch_get_main_queue(), ^{ [self waitForBackendUntil:deadline]; });
+        } else {
+            [self showBackendError];
+        }
+    }];
 }
 
 - (void)applicationDidFinishLaunching:(NSNotification *)notification {
@@ -253,7 +360,6 @@ static OSStatus hotKeyHandler(EventHandlerCallRef nextHandler, EventRef theEvent
     [self setupMainMenu];
     [self setupStatusBar];
     [self registerGlobalHotkeys];
-    BOOL backendReady = [self ensureBackendRunning];
 
     NSRect frame = NSMakeRect(0, 0, 590, 760);
     NSWindowStyleMask style = NSWindowStyleMaskTitled
@@ -275,21 +381,25 @@ static OSStatus hotKeyHandler(EventHandlerCallRef nextHandler, EventRef theEvent
     [cfg.userContentController addScriptMessageHandler:self name:@"nativeApp"];
 
     NSRect webFrame = self.window.contentView.bounds;
-    self.webView = [[WKWebView alloc] initWithFrame:webFrame configuration:cfg];
+    self.webView = [[VoiceReaderWebView alloc] initWithFrame:webFrame configuration:cfg];
     self.webView.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
     [self.webView setValue:@(NO) forKey:@"drawsBackground"];
     self.webView.underPageBackgroundColor = NSColor.clearColor;
     [self.window.contentView addSubview:self.webView];
 
-    NSURL *url = [NSURL URLWithString:kServerBase];
-    if (backendReady) {
-        [self.webView loadRequest:[NSURLRequest requestWithURL:url]];
-    } else {
-        [self.webView loadHTMLString:@"<!doctype html><meta charset=utf-8><p style='font:16px -apple-system;padding:24px'>无法连接 VoiceReader 服务。请检查端口 18765，或重新运行 scripts/install.sh 修复 Python 环境。</p>" baseURL:nil];
-    }
-
     [self.window makeKeyAndOrderFront:nil];
     [NSApp activateIgnoringOtherApps:YES];
+
+    [self.webView loadHTMLString:@"<!doctype html><meta charset=utf-8><p style='font:16px -apple-system;padding:24px'>正在启动 VoiceReader…</p>" baseURL:nil];
+    [self checkBackendWithCompletion:^(BOOL ready) {
+        if (ready) {
+            [self loadReaderPage];
+        } else if ([self launchBackend]) {
+            [self waitForBackendUntil:NSProcessInfo.processInfo.systemUptime + kBackendStartupTimeout];
+        } else {
+            [self showBackendError];
+        }
+    }];
 }
 
 - (void)applicationWillTerminate:(NSNotification *)notification {
@@ -344,6 +454,18 @@ static OSStatus hotKeyHandler(EventHandlerCallRef nextHandler, EventRef theEvent
     }];
 }
 
+- (NSPoint)modeLocationForValue:(id)value {
+    if (![value isKindOfClass:NSDictionary.class]) return NSEvent.mouseLocation;
+    NSNumber *x = value[@"x"];
+    NSNumber *y = value[@"y"];
+    if (![x isKindOfClass:NSNumber.class] || ![y isKindOfClass:NSNumber.class] ||
+        !isfinite(x.doubleValue) || !isfinite(y.doubleValue)) return NSEvent.mouseLocation;
+    NSRect bounds = self.webView.bounds;
+    NSPoint point = NSMakePoint(NSMinX(bounds) + x.doubleValue,
+        self.webView.isFlipped ? NSMinY(bounds) + y.doubleValue : NSMaxY(bounds) - y.doubleValue);
+    return [self.window convertPointToScreen:[self.webView convertPoint:point toView:nil]];
+}
+
 - (void)userContentController:(WKUserContentController *)userContentController
       didReceiveScriptMessage:(WKScriptMessage *)message {
     WKSecurityOrigin *origin = message.frameInfo.securityOrigin;
@@ -354,13 +476,33 @@ static OSStatus hotKeyHandler(EventHandlerCallRef nextHandler, EventRef theEvent
 
     NSDictionary *dict = message.body;
     NSString *action = dict[@"action"];
-    if ([action isEqualToString:@"showDesktopCard"]) {
+    BOOL intoPet = [action isEqualToString:@"showDesktopPet"];
+    if (intoPet || [action isEqualToString:@"showDesktopCard"]) {
+        if (self.webView.window != self.window || self.switchingWindows) return;
+        NSPoint location = [self modeLocationForValue:dict[@"value"]];
         if (self.window.styleMask & NSWindowStyleMaskFullScreen) {
             self.pinAfterFullScreen = YES;
+            self.petAfterFullScreen = intoPet;
+            self.pendingModeLocation = location;
             [self.window toggleFullScreen:nil];
+        } else if (intoPet) {
+            [self showDesktopPetAt:location];
         } else {
-            [self showDesktopCard];
+            [self showDesktopCardAt:location];
         }
+    } else if ([action isEqualToString:@"restoreFromDesktopPet"] && self.webView.window == self.petPanel) {
+        [self showMainWindow:nil];
+    } else if ([action isEqualToString:@"desktopPetReadingStarted"] && self.webView.window == self.petPanel) {
+        BOOL firstPlayback = [dict[@"value"] isEqual:@YES];
+        if (firstPlayback && !self.petTucked && !self.petDragActive && !self.switchingWindows) {
+            [self.webView evaluateJavaScript:@"playDesktopPetReadingBounce()" completionHandler:nil];
+        }
+        self.petRevealUntil = NSProcessInfo.processInfo.systemUptime + kPetRevealDuration;
+        [self updateDesktopPet];
+    } else if ([action isEqualToString:@"desktopPetRetryState"] && self.webView.window == self.petPanel) {
+        self.petReadingNeedsAttention = [dict[@"value"] isEqual:@YES];
+        self.petRevealUntil = NSProcessInfo.processInfo.systemUptime + kPetRevealDuration;
+        [self updateDesktopPet];
     } else if ([action isEqualToString:@"copyText"] && [dict[@"value"] isKindOfClass:NSString.class]) {
         NSPasteboard *pasteboard = NSPasteboard.generalPasteboard;
         [pasteboard clearContents];
@@ -385,21 +527,24 @@ static OSStatus hotKeyHandler(EventHandlerCallRef nextHandler, EventRef theEvent
 - (void)windowDidExitFullScreen:(NSNotification *)notification {
     if (!self.pinAfterFullScreen) return;
     self.pinAfterFullScreen = NO;
-    [self showDesktopCard];
+    if (self.petAfterFullScreen) [self showDesktopPetAt:self.pendingModeLocation];
+    else [self showDesktopCardAt:self.pendingModeLocation];
+    self.petAfterFullScreen = NO;
 }
 
 - (void)windowDidFailToExitFullScreen:(NSWindow *)window {
     self.pinAfterFullScreen = NO;
+    self.petAfterFullScreen = NO;
 }
 
 - (void)createDesktopCard {
     NSRect visible = (self.window.screen ?: NSScreen.mainScreen).visibleFrame;
-    NSRect frame = NSMakeRect(NSMaxX(visible) - kDesktopCardSize - 18, NSMinY(visible) + 18,
-                              kDesktopCardSize, kDesktopCardSize);
+    NSRect frame = NSMakeRect(NSMaxX(visible) - kDesktopCardWidth - 18, NSMinY(visible) + 18,
+                              kDesktopCardWidth, kDesktopCardHeight);
     self.cardPanel = [[DesktopCardPanel alloc] initWithContentRect:frame
         styleMask:NSWindowStyleMaskBorderless | NSWindowStyleMaskNonactivatingPanel
         backing:NSBackingStoreBuffered defer:NO];
-    self.cardPanel.title = @"VoiceReader 桌面卡片";
+    self.cardPanel.title = @"VoiceReader 朗读卡";
     self.cardPanel.opaque = NO;
     self.cardPanel.backgroundColor = NSColor.clearColor;
     self.cardPanel.hasShadow = YES;
@@ -407,7 +552,6 @@ static OSStatus hotKeyHandler(EventHandlerCallRef nextHandler, EventRef theEvent
     self.cardPanel.level = NSFloatingWindowLevel;
     self.cardPanel.collectionBehavior = NSWindowCollectionBehaviorCanJoinAllSpaces |
                                          NSWindowCollectionBehaviorFullScreenAuxiliary;
-
     NSView *surface = [[NSView alloc] initWithFrame:self.cardPanel.contentView.bounds];
     surface.wantsLayer = YES;
     surface.layer.cornerRadius = kDesktopCardRadius;
@@ -421,21 +565,200 @@ static OSStatus hotKeyHandler(EventHandlerCallRef nextHandler, EventRef theEvent
     glass.state = NSVisualEffectStateActive;
     [surface addSubview:glass];
     self.cardPanel.contentView = surface;
-    NSString *savedOrigin = [NSUserDefaults.standardUserDefaults stringForKey:kCardOrigin];
-    if (!savedOrigin) return;
-    NSRect current = frame;
-    current.origin = NSPointFromString(savedOrigin);
-    for (NSScreen *screen in NSScreen.screens) {
-        if (NSContainsRect(screen.visibleFrame, current)) {
-            [self.cardPanel setFrameOrigin:current.origin];
-            break;
-        }
-    }
 }
 
-- (void)showDesktopCard {
+- (void)showDesktopCardAt:(NSPoint)location {
     if (!self.cardPanel) [self createDesktopCard];
-    [self switchWindowMode:YES];
+    NSScreen *screen = screenAtPoint(location, self.window.screen);
+    if (!screen) return;
+    NSRect bounds = screen.visibleFrame;
+    NSPoint origin = NSMakePoint(
+        fitCoordinate(location.x - kDesktopCardWidth / 2, NSMinX(bounds), NSMaxX(bounds) - kDesktopCardWidth),
+        fitCoordinate(location.y - kDesktopCardHeight / 2, NSMinY(bounds), NSMaxY(bounds) - kDesktopCardHeight));
+    [self.cardPanel setFrameOrigin:origin];
+    [self transitionToWindow:self.cardPanel];
+}
+
+- (NSRect)petPanelFrameIn:(NSRect)bounds at:(NSPoint)center {
+    CGFloat width = kPetInset + kPetDiameter;
+    if (self.petEdge != PetEdgeRight) width += kPetOvershootRoom;
+    if (self.petEdge == PetEdgeFloating && self.petOpensRight) width += kPetRightControlsRoom;
+    CGFloat x = center.x - kPetInset - kPetDiameter / 2;
+    if (self.petEdge == PetEdgeLeft) x = NSMinX(bounds);
+    if (self.petEdge == PetEdgeRight) x = NSMaxX(bounds) - width;
+    CGFloat y = fitCoordinate(center.y - kPetHeight / 2,
+                              NSMinY(bounds), NSMaxY(bounds) - kPetHeight);
+    return NSMakeRect(x, y, width, kPetHeight);
+}
+
+- (NSRect)desktopPetCoreFrame {
+    NSRect frame = self.petPanel.frame;
+    CGFloat x = NSMinX(frame) + (self.petEdge == PetEdgeLeft ? 0 : kPetInset);
+    CGFloat y = NSMidY(frame) - kPetDiameter / 2;
+    if (self.petTucked) {
+        CGFloat hidden = kPetDiameter * 2 / 3;
+        x += self.petEdge == PetEdgeLeft ? -hidden : hidden;
+    }
+    return NSMakeRect(x, y, kPetDiameter, kPetDiameter);
+}
+
+- (void)updateDesktopPet {
+    if (!self.petPanel.isVisible || self.petDragActive || self.switchingWindows) return;
+    NSPoint mouse = NSEvent.mouseLocation;
+    BOOL inPanel = NSMouseInRect(mouse, self.petPanel.frame, NO);
+    BOOL onCore = [self isDesktopPetCorePoint:mouse];
+    BOOL hovered = inPanel && (onCore || self.petControlsVisible);
+
+    NSTimeInterval now = NSProcessInfo.processInfo.systemUptime;
+    if (self.petHovered && !hovered) self.petRevealUntil = now + kPetRevealDuration;
+    BOOL tucked = self.petEdge != PetEdgeFloating && !self.petReadingNeedsAttention &&
+        !hovered && now >= self.petRevealUntil;
+    BOOL controlsVisible = hovered || (self.petControlsVisible && now < self.petRevealUntil);
+    self.petHovered = hovered;
+    if (controlsVisible == self.petControlsVisible && tucked == self.petTucked) return;
+    self.petControlsVisible = controlsVisible;
+    self.petTucked = tucked;
+    NSString *script = [NSString stringWithFormat:@"setDesktopPetAppearance(%@,%@)",
+        tucked ? @"true" : @"false", controlsVisible ? @"true" : @"false"];
+    [self.webView evaluateJavaScript:script completionHandler:nil];
+}
+
+- (NSString *)petPlacementArguments {
+    NSString *edge = self.petEdge == PetEdgeLeft ? @"left" :
+        self.petEdge == PetEdgeRight ? @"right" : @"floating";
+    return [NSString stringWithFormat:@"'%@',%@", edge, self.petOpensRight ? @"true" : @"false"];
+}
+
+- (void)updateDesktopPetDirectionAt:(NSPoint)center inBounds:(NSRect)bounds {
+    self.petOpensRight = self.petEdge == PetEdgeLeft ||
+        (self.petEdge == PetEdgeFloating && center.x < NSMidX(bounds));
+}
+
+- (BOOL)isDesktopPetCorePoint:(NSPoint)point {
+    NSRect core = [self desktopPetCoreFrame];
+    return hypot(point.x - NSMidX(core), point.y - NSMidY(core)) <= kPetDiameter / 2;
+}
+
+- (void)moveDesktopPetFrom:(NSPoint)start to:(NSPoint)point direction:(NSPoint)direction finished:(BOOL)finished {
+    if (!self.petDragActive) {
+        NSRect core = [self desktopPetCoreFrame];
+        self.petDragStartCenter = NSMakePoint(NSMidX(core), NSMidY(core));
+        self.petDragActive = YES;
+        self.petTucked = self.petHovered = self.petControlsVisible = NO;
+        [self.webView evaluateJavaScript:@"setDesktopPetDragging()" completionHandler:nil];
+    }
+
+    NSScreen *screen = screenAtPoint(point, self.petPanel.screen);
+    if (!screen) return;
+    NSRect bounds = screen.visibleFrame;
+    CGFloat radius = kPetDiameter / 2;
+    NSPoint center = NSMakePoint(
+        fitCoordinate(self.petDragStartCenter.x + point.x - start.x, NSMinX(bounds) + radius, NSMaxX(bounds) - radius),
+        fitCoordinate(self.petDragStartCenter.y + point.y - start.y,
+                      NSMinY(bounds) + kPetHeight / 2, NSMaxY(bounds) - kPetHeight / 2));
+    CGFloat leftGap = center.x - radius - NSMinX(bounds);
+    CGFloat rightGap = NSMaxX(bounds) - center.x - radius;
+    self.petEdge = PetEdgeFloating;
+    self.petOpensRight = NO;
+    if (finished) {
+        if (MIN(leftGap, rightGap) <= kPetDockDistance) {
+            self.petEdge = leftGap < rightGap ? PetEdgeLeft : PetEdgeRight;
+            center.x = self.petEdge == PetEdgeLeft ? NSMinX(bounds) + radius : NSMaxX(bounds) - radius;
+        } else {
+            CGFloat bottomGap = center.y - kPetHeight / 2 - NSMinY(bounds);
+            CGFloat topGap = NSMaxY(bounds) - center.y - kPetHeight / 2;
+            if (MIN(bottomGap, topGap) <= kPetDockDistance) {
+                center.y = bottomGap < topGap ? NSMinY(bounds) + kPetHeight / 2 : NSMaxY(bounds) - kPetHeight / 2;
+                direction = NSZeroPoint;
+            }
+        }
+        self.petFloatingCenter = center;
+        [self updateDesktopPetDirectionAt:center inBounds:bounds];
+    }
+    [self.petPanel setFrame:[self petPanelFrameIn:bounds at:center] display:YES];
+    if (!finished) return;
+
+    CGFloat length = hypot(direction.x, direction.y);
+    CGFloat distance = self.petEdge == PetEdgeFloating ? MIN(7, length * .7) : 0;
+    CGFloat dx = length ? direction.x / length * distance : 0;
+    CGFloat dy = length ? -direction.y / length * distance : 0;
+    self.petDragActive = NO;
+    self.petRevealUntil = NSProcessInfo.processInfo.systemUptime + kPetRevealDuration;
+    NSString *script = [NSString stringWithFormat:@"finishDesktopPetDrag(%@,%.3f,%.3f)", [self petPlacementArguments], dx, dy];
+    [self.webView evaluateJavaScript:script completionHandler:nil];
+    [self updateDesktopPet];
+}
+
+- (void)showDesktopPetAt:(NSPoint)location {
+    if (self.switchingWindows || !self.window.isVisible || self.webView.window != self.window) return;
+    NSScreen *screen = screenAtPoint(location, self.window.screen);
+    if (!screen) return;
+    NSRect bounds = screen.visibleFrame;
+    CGFloat radius = kPetDiameter / 2;
+    self.petEdge = PetEdgeFloating;
+    self.petFloatingCenter = NSMakePoint(
+        fitCoordinate(location.x, NSMinX(bounds) + radius, NSMaxX(bounds) - radius),
+        fitCoordinate(location.y, NSMinY(bounds) + kPetHeight / 2, NSMaxY(bounds) - kPetHeight / 2));
+    [self updateDesktopPetDirectionAt:self.petFloatingCenter inBounds:bounds];
+    NSRect frame = [self petPanelFrameIn:bounds at:self.petFloatingCenter];
+    if (!self.petPanel) {
+        self.petPanel = [[DesktopPetPanel alloc] initWithContentRect:frame
+            styleMask:NSWindowStyleMaskBorderless | NSWindowStyleMaskNonactivatingPanel
+            backing:NSBackingStoreBuffered defer:NO];
+        self.petPanel.title = @"VoiceReader 朗读球";
+        self.petPanel.opaque = NO;
+        self.petPanel.backgroundColor = NSColor.clearColor;
+        self.petPanel.hasShadow = NO;
+        self.petPanel.hidesOnDeactivate = NO;
+        self.petPanel.acceptsMouseMovedEvents = YES;
+        self.petPanel.level = NSFloatingWindowLevel;
+        self.petPanel.collectionBehavior = NSWindowCollectionBehaviorCanJoinAllSpaces |
+                                            NSWindowCollectionBehaviorFullScreenAuxiliary;
+        __weak VoiceReaderDelegate *weakSelf = self;
+        self.petPanel.isCorePoint = ^BOOL(NSPoint point) {
+            return [weakSelf isDesktopPetCorePoint:point];
+        };
+        self.petPanel.onDrag = ^(NSPoint start, NSPoint point, NSPoint direction, BOOL finished) {
+            [weakSelf moveDesktopPetFrom:start to:point direction:direction finished:finished];
+        };
+    }
+    [self.petPanel setFrame:frame display:NO];
+    self.petTucked = NO;
+    self.petReadingNeedsAttention = NO;
+    self.petHovered = NO;
+    self.petControlsVisible = NO;
+    self.petRevealUntil = NSProcessInfo.processInfo.systemUptime + kPetRevealDuration;
+    [self transitionToWindow:self.petPanel];
+}
+
+- (void)startDesktopPetPointerTracking {
+    __weak VoiceReaderDelegate *weakSelf = self;
+    self.petPointerTimer = [NSTimer timerWithTimeInterval:0.05 repeats:YES block:^(NSTimer *timer) {
+        [weakSelf updateDesktopPet];
+    }];
+    [NSRunLoop.mainRunLoop addTimer:self.petPointerTimer forMode:NSRunLoopCommonModes];
+    [self updateDesktopPet];
+}
+
+- (void)applicationDidChangeScreenParameters:(NSNotification *)notification {
+    if (!self.petPanel.isVisible) return;
+    NSPoint center = self.petFloatingCenter;
+    NSScreen *screen = screenAtPoint(center, self.petPanel.screen);
+    if (!screen) return;
+    NSRect bounds = screen.visibleFrame;
+    CGFloat radius = kPetDiameter / 2;
+    center.x = fitCoordinate(center.x, NSMinX(bounds) + radius, NSMaxX(bounds) - radius);
+    self.petFloatingCenter = center;
+    [self updateDesktopPetDirectionAt:center inBounds:bounds];
+    [self.petPanel setFrame:[self petPanelFrameIn:bounds at:center] display:YES];
+    NSString *script = [NSString stringWithFormat:@"setDesktopPetPlacement(%@)", [self petPlacementArguments]];
+    [self.webView evaluateJavaScript:script completionHandler:nil];
+}
+
+- (void)hideDesktopPet {
+    [self.petPointerTimer invalidate];
+    self.petPointerTimer = nil;
+    [self.petPanel orderOut:nil];
 }
 
 - (NSRect)screenContentRect:(NSWindow *)window {
@@ -443,14 +766,19 @@ static OSStatus hotKeyHandler(EventHandlerCallRef nextHandler, EventRef theEvent
     return [window convertRectToScreen:[view convertRect:view.bounds toView:nil]];
 }
 
-- (void)presentWindowMode:(BOOL)compact withSnapshot:(NSImage *)snapshot {
-    NSWindow *source = compact ? self.window : self.cardPanel;
-    NSWindow *target = compact ? self.cardPanel : self.window;
-    NSPanel *overlay = nil;
-    NSRect destination = [self screenContentRect:target];
+- (NSRect)transitionRectForWindow:(NSWindow *)window {
+    NSRect content = [self screenContentRect:window];
+    return window == self.petPanel ? NSIntersectionRect(content, [self desktopPetCoreFrame]) : content;
+}
 
-    if (snapshot && source.isVisible) {
-        overlay = [[NSPanel alloc] initWithContentRect:[self screenContentRect:source]
+- (void)presentWindow:(NSWindow *)target fromWindow:(NSWindow *)source
+           sourceRect:(NSRect)sourceRect snapshot:(NSImage *)snapshot animate:(BOOL)animate {
+    BOOL main = target == self.window;
+    BOOL pet = target == self.petPanel;
+    NSRect destination = [self transitionRectForWindow:target];
+    NSPanel *overlay = nil;
+    if (snapshot) {
+        overlay = [[NSPanel alloc] initWithContentRect:sourceRect
             styleMask:NSWindowStyleMaskBorderless | NSWindowStyleMaskNonactivatingPanel
             backing:NSBackingStoreBuffered defer:NO];
         overlay.opaque = NO;
@@ -461,63 +789,87 @@ static OSStatus hotKeyHandler(EventHandlerCallRef nextHandler, EventRef theEvent
         overlay.collectionBehavior = NSWindowCollectionBehaviorTransient |
                                      NSWindowCollectionBehaviorIgnoresCycle;
         NSImageView *imageView = [[NSImageView alloc] initWithFrame:overlay.contentView.bounds];
+        imageView.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
         imageView.image = snapshot;
-        imageView.imageScaling = NSImageScaleProportionallyUpOrDown;
+        imageView.imageScaling = NSImageScaleAxesIndependently;
         imageView.wantsLayer = YES;
-        imageView.layer.cornerRadius = compact ? 13 : kDesktopCardRadius;
+        imageView.layer.cornerRadius = source == self.petPanel ? NSHeight(sourceRect) / 2 :
+            source == self.cardPanel ? kDesktopCardRadius : 13;
         imageView.layer.masksToBounds = YES;
         overlay.contentView = imageView;
         [overlay orderFrontRegardless];
     }
 
-    if (!compact) [target deminiaturize:nil];
-    BOOL animate = self.switchingWindows && !NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion;
-    if (animate) target.alphaValue = 0;
-    [self setCompactMode:compact];
-    [source orderOut:nil];
-    [target makeKeyAndOrderFront:nil];
-    if (compact) [target invalidateShadow];
-    else [NSApp activateIgnoringOtherApps:YES];
+    if (main) [target deminiaturize:nil];
+    target.alphaValue = animate ? 0 : 1;
+    [self attachWebViewTo:target.contentView];
+    NSString *script = pet ? [NSString stringWithFormat:@"setDesktopPetMode(%@)", [self petPlacementArguments]] :
+        main ? @"setDesktopCardMode(false)" : @"setDesktopCardMode(true)";
+    [self.webView evaluateJavaScript:script completionHandler:nil];
+    if (source == self.petPanel) [self hideDesktopPet];
+    else [source orderOut:nil];
+    if (pet) [target orderFrontRegardless];
+    else [target makeKeyAndOrderFront:nil];
+    if (main) [NSApp activateIgnoringOtherApps:YES];
+    else if (!pet) [target invalidateShadow];
 
-    if (!animate) {
-        [overlay orderOut:nil];
-        self.switchingWindows = NO;
-        return;
-    }
-    [NSAnimationContext runAnimationGroup:^(NSAnimationContext *context) {
-        context.duration = overlay ? 0.25 : 0.16;
-        context.timingFunction = [CAMediaTimingFunction functionWithControlPoints:0.22 :1 :0.36 :1];
-        [overlay.animator setFrame:destination display:YES];
-        overlay.animator.alphaValue = 0;
-        target.animator.alphaValue = 1;
-    } completionHandler:^{
+    void (^finish)(void) = ^{
         [overlay orderOut:nil];
         target.alphaValue = 1;
         self.switchingWindows = NO;
-    }];
+        if (pet) [self startDesktopPetPointerTracking];
+    };
+    if (!animate) {
+        finish();
+        return;
+    }
+    [NSAnimationContext runAnimationGroup:^(NSAnimationContext *context) {
+        context.duration = overlay ? (main ? 0.42 : 0.38) : 0.28;
+        context.timingFunction = [CAMediaTimingFunction functionWithControlPoints:0.22 :1 :0.36 :1];
+        if (overlay) {
+            CALayer *layer = overlay.contentView.layer;
+            CABasicAnimation *corners = [CABasicAnimation animationWithKeyPath:@"cornerRadius"];
+            corners.fromValue = @(layer.cornerRadius);
+            layer.cornerRadius = pet ? kPetDiameter / 2 : main ? 13 : kDesktopCardRadius;
+            corners.toValue = @(layer.cornerRadius);
+            corners.duration = context.duration;
+            corners.timingFunction = context.timingFunction;
+            [layer addAnimation:corners forKey:@"windowTransitionCorners"];
+        }
+        [overlay.animator setFrame:destination display:YES];
+        overlay.animator.alphaValue = 0;
+        target.animator.alphaValue = 1;
+    } completionHandler:finish];
 }
 
-- (void)switchWindowMode:(BOOL)compact {
+- (void)transitionToWindow:(NSWindow *)target {
     if (self.switchingWindows) return;
-    NSWindow *source = compact ? self.window : self.cardPanel;
-    NSWindow *target = compact ? self.cardPanel : self.window;
-    BOOL canAnimate = source && source.isVisible && !source.isMiniaturized &&
-        source != target && self.webView.window == source &&
-        NSIntersectsRect(source.screen.frame, target.frame) &&
-        !NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion;
-    if (!canAnimate) {
-        [self presentWindowMode:compact withSnapshot:nil];
+    NSWindow *source = self.webView.window;
+    if (source == target) {
+        [target deminiaturize:nil];
+        [target makeKeyAndOrderFront:nil];
+        [NSApp activateIgnoringOtherApps:YES];
         return;
     }
 
+    BOOL animate = source.isVisible && !source.isMiniaturized &&
+        !NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion;
+    NSRect sourceRect = animate ? [self transitionRectForWindow:source] : NSZeroRect;
     self.switchingWindows = YES;
+    if (!animate || NSIsEmptyRect(sourceRect)) {
+        [self presentWindow:target fromWindow:source sourceRect:sourceRect snapshot:nil animate:NO];
+        return;
+    }
+
     __block BOOL waitingForSnapshot = YES;
     void (^present)(NSImage *) = ^(NSImage *snapshot) {
         if (!waitingForSnapshot) return;
         waitingForSnapshot = NO;
-        [self presentWindowMode:compact withSnapshot:snapshot];
+        [self presentWindow:target fromWindow:source sourceRect:sourceRect snapshot:snapshot animate:YES];
     };
-    [self.webView takeSnapshotWithConfiguration:nil completionHandler:^(NSImage *image, NSError *error) {
+    WKSnapshotConfiguration *configuration = [[WKSnapshotConfiguration alloc] init];
+    configuration.rect = [self.webView convertRect:[source convertRectFromScreen:sourceRect] fromView:nil];
+    [self.webView takeSnapshotWithConfiguration:configuration completionHandler:^(NSImage *image, NSError *error) {
         present(error ? nil : image);
     }];
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 120 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
@@ -525,18 +877,31 @@ static OSStatus hotKeyHandler(EventHandlerCallRef nextHandler, EventRef theEvent
     });
 }
 
-- (void)setCompactMode:(BOOL)compact {
-    NSView *content = compact ? self.cardPanel.contentView : self.window.contentView;
+- (void)attachWebViewTo:(NSView *)content {
     if (self.webView.superview == content) return;
     [self.webView removeFromSuperview];
     self.webView.frame = content.bounds;
     [content addSubview:self.webView];
-    NSString *script = compact ? @"setDesktopCardMode(true)" : @"setDesktopCardMode(false)";
-    [self.webView evaluateJavaScript:script completionHandler:nil];
 }
 
 - (void)showMainWindow:(id)sender {
-    [self switchWindowMode:NO];
+    if (self.switchingWindows) return;
+    NSWindow *source = self.webView.window;
+    if (source && source != self.window) {
+        NSRect anchor = [self transitionRectForWindow:source];
+        if (NSIsEmptyRect(anchor)) anchor = source.frame;
+        NSPoint center = NSMakePoint(NSMidX(anchor), NSMidY(anchor));
+        NSScreen *screen = screenAtPoint(center, source.screen);
+        if (screen) {
+            NSRect bounds = screen.visibleFrame;
+            NSRect frame = self.window.frame;
+            frame.size.width = MIN(NSWidth(frame), NSWidth(bounds));
+            frame.size.height = MIN(NSHeight(frame), NSHeight(bounds));
+            frame.origin = NSMakePoint(NSMidX(bounds) - NSWidth(frame) / 2, NSMidY(bounds) - NSHeight(frame) / 2);
+            [self.window setFrame:frame display:NO];
+        }
+    }
+    [self transitionToWindow:self.window];
 }
 
 - (void)menuPlay:(id)sender { postEndpoint(@"/api/hotkey/play"); }
