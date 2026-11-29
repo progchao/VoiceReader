@@ -9,7 +9,7 @@ static const CGFloat kDesktopCardWidth = 280;
 static const CGFloat kDesktopCardHeight = 160;
 static const CGFloat kDesktopCardRadius = 22;
 static const CGFloat kPetDiameter = 60;
-static const CGFloat kPetInset = 52;
+static const CGFloat kPetInset = 60;
 static const CGFloat kPetHeight = 132;
 static const CGFloat kPetOvershootRoom = 8;
 static const CGFloat kPetRightControlsRoom = 32;
@@ -201,7 +201,15 @@ static OSStatus hotKeyHandler(EventHandlerCallRef nextHandler, EventRef theEvent
 @property (nonatomic, strong) WKWebView *webView;
 @property (nonatomic, strong) DesktopCardPanel *cardPanel;
 @property (nonatomic, strong) DesktopPetPanel *petPanel;
-@property (nonatomic, strong) NSTimer *petPointerTimer;
+@property (nonatomic, strong) NSTimer *floatingPointerTimer;
+@property (nonatomic, strong) NSPanel *readingPreviewPanel;
+@property (nonatomic, strong) NSTextField *readingPreviewLabel;
+@property (nonatomic, copy) NSString *readingPreviewText;
+@property (nonatomic) NSPoint readingPreviewAnchor;
+@property (nonatomic) BOOL floatingPointerInside;
+@property (nonatomic) BOOL clipboardHasText;
+@property (nonatomic) BOOL showedClipboardHover;
+@property (nonatomic) NSInteger clipboardChangeCount;
 @property (nonatomic) PetEdge petEdge;
 @property (nonatomic) NSPoint petDragStartCenter;
 @property (nonatomic) NSPoint petFloatingCenter;
@@ -492,6 +500,15 @@ static OSStatus hotKeyHandler(EventHandlerCallRef nextHandler, EventRef theEvent
         }
     } else if ([action isEqualToString:@"restoreFromDesktopPet"] && self.webView.window == self.petPanel) {
         [self showMainWindow:nil];
+    } else if ([action isEqualToString:@"desktopPetImport"] && self.webView.window == self.petPanel &&
+               !self.petDragActive && !self.switchingWindows) {
+        if ([self clipboardContainsText]) {
+            [self.webView evaluateJavaScript:@"importClipboard().catch(() => {})" completionHandler:nil];
+        }
+    } else if ([action isEqualToString:@"floatingReadingPreview"] &&
+               (self.webView.window == self.petPanel || self.webView.window == self.cardPanel) &&
+               [dict[@"value"] isKindOfClass:NSDictionary.class]) {
+        [self updateReadingPreview:dict[@"value"]];
     } else if ([action isEqualToString:@"desktopPetReadingStarted"] && self.webView.window == self.petPanel) {
         BOOL firstPlayback = [dict[@"value"] isEqual:@YES];
         if (firstPlayback && !self.petTucked && !self.petDragActive && !self.switchingWindows) {
@@ -549,6 +566,7 @@ static OSStatus hotKeyHandler(EventHandlerCallRef nextHandler, EventRef theEvent
     self.cardPanel.backgroundColor = NSColor.clearColor;
     self.cardPanel.hasShadow = YES;
     self.cardPanel.hidesOnDeactivate = NO;
+    self.cardPanel.acceptsMouseMovedEvents = YES;
     self.cardPanel.level = NSFloatingWindowLevel;
     self.cardPanel.collectionBehavior = NSWindowCollectionBehaviorCanJoinAllSpaces |
                                          NSWindowCollectionBehaviorFullScreenAuxiliary;
@@ -644,6 +662,8 @@ static OSStatus hotKeyHandler(EventHandlerCallRef nextHandler, EventRef theEvent
         NSRect core = [self desktopPetCoreFrame];
         self.petDragStartCenter = NSMakePoint(NSMidX(core), NSMidY(core));
         self.petDragActive = YES;
+        self.floatingPointerInside = self.showedClipboardHover = NO;
+        [self updateReadingPreview:@{}];
         self.petTucked = self.petHovered = self.petControlsVisible = NO;
         [self.webView evaluateJavaScript:@"setDesktopPetDragging()" completionHandler:nil];
     }
@@ -731,13 +751,134 @@ static OSStatus hotKeyHandler(EventHandlerCallRef nextHandler, EventRef theEvent
     [self transitionToWindow:self.petPanel];
 }
 
-- (void)startDesktopPetPointerTracking {
+- (BOOL)clipboardContainsText {
+    NSPasteboard *clipboard = NSPasteboard.generalPasteboard;
+    if (self.clipboardChangeCount != clipboard.changeCount) {
+        self.clipboardChangeCount = clipboard.changeCount;
+        NSString *text = [clipboard stringForType:NSPasteboardTypeString];
+        self.clipboardHasText = [text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet].length > 0;
+    }
+    return self.clipboardHasText;
+}
+
+- (void)updateFloatingPointer {
+    NSPoint mouse = NSEvent.mouseLocation;
+    NSWindow *window = self.webView.window;
+    BOOL pet = window == self.petPanel;
+    BOOL inside = window.isVisible && !self.switchingWindows &&
+        (pet ? (!self.petDragActive && [self isDesktopPetCorePoint:mouse] && NSPointInRect(mouse, window.frame))
+             : (!self.cardPanel.dragging && NSPointInRect(mouse, window.frame)));
+    BOOL clipboardText = inside && pet && [self clipboardContainsText];
+    if (inside != self.floatingPointerInside || clipboardText != self.showedClipboardHover) {
+        if (inside && !self.floatingPointerInside) self.readingPreviewAnchor = mouse;
+        self.floatingPointerInside = inside;
+        self.showedClipboardHover = clipboardText;
+        if (!inside) [self updateReadingPreview:@{}];
+        NSString *script = [NSString stringWithFormat:@"setFloatingPointer(%@,%@)",
+            inside ? @"true" : @"false", clipboardText ? @"true" : @"false"];
+        [self.webView evaluateJavaScript:script completionHandler:nil];
+    }
+    if (pet) [self updateDesktopPet];
+}
+
+- (void)startFloatingPointerTracking {
+    self.clipboardChangeCount = -1;
     __weak VoiceReaderDelegate *weakSelf = self;
-    self.petPointerTimer = [NSTimer timerWithTimeInterval:0.05 repeats:YES block:^(NSTimer *timer) {
-        [weakSelf updateDesktopPet];
+    self.floatingPointerTimer = [NSTimer timerWithTimeInterval:0.05 repeats:YES block:^(NSTimer *timer) {
+        [weakSelf updateFloatingPointer];
     }];
-    [NSRunLoop.mainRunLoop addTimer:self.petPointerTimer forMode:NSRunLoopCommonModes];
-    [self updateDesktopPet];
+    [NSRunLoop.mainRunLoop addTimer:self.floatingPointerTimer forMode:NSRunLoopCommonModes];
+    [self updateFloatingPointer];
+}
+
+- (void)updateReadingPreview:(NSDictionary *)value {
+    NSString *text = self.floatingPointerInside && !self.switchingWindows &&
+        [value[@"text"] isKindOfClass:NSString.class] ? value[@"text"] : @"";
+    if ([text isEqualToString:self.readingPreviewText ?: @""]) return;
+    self.readingPreviewText = text;
+    BOOL animate = !NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion;
+    NSPanel *panel = self.readingPreviewPanel;
+    if (!text.length) {
+        if (!panel.isVisible) return;
+        [NSAnimationContext runAnimationGroup:^(NSAnimationContext *context) {
+            context.duration = animate ? .13 : 0;
+            panel.animator.alphaValue = 0;
+        } completionHandler:^{
+            if (!self.readingPreviewText.length) [panel orderOut:nil];
+        }];
+        return;
+    }
+
+    if (!panel) {
+        panel = [[NSPanel alloc] initWithContentRect:NSMakeRect(0, 0, 1, 1)
+            styleMask:NSWindowStyleMaskBorderless | NSWindowStyleMaskNonactivatingPanel
+            backing:NSBackingStoreBuffered defer:NO];
+        panel.opaque = NO;
+        panel.backgroundColor = NSColor.clearColor;
+        panel.hasShadow = YES;
+        panel.ignoresMouseEvents = YES;
+        panel.hidesOnDeactivate = NO;
+        panel.level = NSFloatingWindowLevel + 1;
+        panel.collectionBehavior = NSWindowCollectionBehaviorCanJoinAllSpaces |
+                                   NSWindowCollectionBehaviorFullScreenAuxiliary;
+        panel.contentView.wantsLayer = YES;
+        panel.contentView.layer.cornerRadius = 10;
+        panel.contentView.layer.masksToBounds = YES;
+        self.readingPreviewPanel = panel;
+    }
+
+    NSScanner *scanner = [NSScanner scannerWithString:
+        [value[@"color"] isKindOfClass:NSString.class] ? value[@"color"] : @""];
+    unsigned int rgb = 0x51465f;
+    if ([scanner scanString:@"#" intoString:nil]) [scanner scanHexInt:&rgb];
+    panel.contentView.layer.backgroundColor = [NSColor colorWithSRGBRed:((rgb >> 16) & 255) / 255.0
+        green:((rgb >> 8) & 255) / 255.0 blue:(rgb & 255) / 255.0 alpha:.97].CGColor;
+    NSRect screen = screenAtPoint(self.readingPreviewAnchor, self.webView.window.screen).visibleFrame;
+    NSFont *font = [NSFont systemFontOfSize:13];
+    NSMutableParagraphStyle *paragraph = [[NSMutableParagraphStyle alloc] init];
+    paragraph.minimumLineHeight = 20;
+    paragraph.maximumLineHeight = 20;
+    NSAttributedString *content = [[NSAttributedString alloc] initWithString:text
+        attributes:@{NSFontAttributeName: font, NSParagraphStyleAttributeName: paragraph,
+                     NSForegroundColorAttributeName: [NSColor colorWithWhite:.97 alpha:1]}];
+    CGFloat width = MIN(480, NSWidth(screen) - 28);
+    NSRect measured = [content boundingRectWithSize:NSMakeSize(width, CGFLOAT_MAX)
+        options:NSStringDrawingUsesLineFragmentOrigin | NSStringDrawingUsesFontLeading];
+    NSSize size = NSMakeSize(MIN(width, ceil(NSWidth(measured))) + 20,
+                             MIN(NSHeight(screen), ceil(NSHeight(measured)) + 16));
+    NSPoint cursor = self.readingPreviewAnchor;
+    NSRect frame = NSMakeRect(
+        fitCoordinate(cursor.x + 30, NSMinX(screen), NSMaxX(screen) - size.width),
+        fitCoordinate(cursor.y - 30 - size.height, NSMinY(screen), NSMaxY(screen) - size.height),
+        size.width, size.height);
+
+    NSTextField *previous = self.readingPreviewLabel;
+    BOOL opening = !panel.isVisible || panel.alphaValue < .05;
+    if (opening && animate) {
+        NSRect initial = NSOffsetRect(frame, -9, 9);
+        [panel setFrame:initial display:NO];
+        panel.alphaValue = 0;
+    } else if (opening) {
+        [panel setFrame:frame display:NO];
+    }
+    NSTextField *label = [NSTextField wrappingLabelWithString:@""];
+    label.attributedStringValue = content;
+    label.frame = NSInsetRect(NSMakeRect(0, 0, size.width, size.height), 8, 7);
+    label.autoresizingMask = NSViewMinYMargin;
+    label.alphaValue = animate ? 0 : 1;
+    [panel.contentView addSubview:label];
+    self.readingPreviewLabel = label;
+    if (opening) [panel orderFrontRegardless];
+    [NSAnimationContext runAnimationGroup:^(NSAnimationContext *context) {
+        context.duration = animate ? .20 : 0;
+        context.timingFunction = [CAMediaTimingFunction functionWithControlPoints:.22 :1 :.36 :1];
+        [panel.animator setFrame:frame display:YES];
+        panel.animator.alphaValue = 1;
+        previous.animator.alphaValue = 0;
+        label.animator.alphaValue = 1;
+    } completionHandler:^{
+        [previous removeFromSuperview];
+    }];
 }
 
 - (void)applicationDidChangeScreenParameters:(NSNotification *)notification {
@@ -756,8 +897,6 @@ static OSStatus hotKeyHandler(EventHandlerCallRef nextHandler, EventRef theEvent
 }
 
 - (void)hideDesktopPet {
-    [self.petPointerTimer invalidate];
-    self.petPointerTimer = nil;
     [self.petPanel orderOut:nil];
 }
 
@@ -803,7 +942,8 @@ static OSStatus hotKeyHandler(EventHandlerCallRef nextHandler, EventRef theEvent
     if (main) [target deminiaturize:nil];
     target.alphaValue = animate ? 0 : 1;
     [self attachWebViewTo:target.contentView];
-    NSString *script = pet ? [NSString stringWithFormat:@"setDesktopPetMode(%@)", [self petPlacementArguments]] :
+    NSString *script = pet ? [NSString stringWithFormat:@"setDesktopPetMode(%@,%.0f)", [self petPlacementArguments],
+        MAX(.18, NSEvent.doubleClickInterval) * 1000] :
         main ? @"setDesktopCardMode(false)" : @"setDesktopCardMode(true)";
     [self.webView evaluateJavaScript:script completionHandler:nil];
     if (source == self.petPanel) [self hideDesktopPet];
@@ -817,7 +957,7 @@ static OSStatus hotKeyHandler(EventHandlerCallRef nextHandler, EventRef theEvent
         [overlay orderOut:nil];
         target.alphaValue = 1;
         self.switchingWindows = NO;
-        if (pet) [self startDesktopPetPointerTracking];
+        if (!main) [self startFloatingPointerTracking];
     };
     if (!animate) {
         finish();
@@ -856,6 +996,11 @@ static OSStatus hotKeyHandler(EventHandlerCallRef nextHandler, EventRef theEvent
         !NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion;
     NSRect sourceRect = animate ? [self transitionRectForWindow:source] : NSZeroRect;
     self.switchingWindows = YES;
+    [self.floatingPointerTimer invalidate];
+    self.floatingPointerTimer = nil;
+    self.floatingPointerInside = NO;
+    self.showedClipboardHover = NO;
+    [self updateReadingPreview:@{}];
     if (!animate || NSIsEmptyRect(sourceRect)) {
         [self presentWindow:target fromWindow:source sourceRect:sourceRect snapshot:nil animate:NO];
         return;

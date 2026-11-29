@@ -1,7 +1,12 @@
 :root {
-  --bg: #201c27;
-  --bg-grad: radial-gradient(ellipse at 75% 3%, #aaa0ba29, transparent 56%),
-             linear-gradient(180deg, #201c27 18%, #3d3444 54%, #1e1a26 100%);
+  --reading-surface-color: #51465f;
+  --reading-surface-gradient:
+    radial-gradient(ellipse 93% 19% at 82% 49%, #a5b4d336, transparent),
+    radial-gradient(ellipse 90% 21% at 15% 50%, #d2aeb23d, transparent),
+    linear-gradient(171deg, #69617acf 0%, #494257b9 36%, #51465fc2 46%,
+                    #655668c5 52%, #463c50c9 67%, #2b2435e4 100%);
+  --bg: var(--reading-surface-color);
+  --bg-grad: var(--reading-surface-gradient);
   --card: #2d2635ed;
   --card-solid: #302938;
   --surface: #c1c0ce12;
@@ -38,7 +43,7 @@
   :root {
     --bg: #eee9ee;
     --bg-grad: radial-gradient(ellipse at 78% 2%, #f8f2ee, transparent 56%),
-               linear-gradient(180deg, #c1c0ce 0%, #e4d9de 52%, #f4eef0 72%, #ddd3e1 100%);
+               linear-gradient(180deg, color-mix(in srgb, var(--reading-surface-color) 32%, #f6f0f5) 0%, #e4d9de 52%, #f4eef0 72%, #ddd3e1 100%);
     --card: #fbf7faed;
     --card-solid: #fcf8fa;
     --surface: #60516b0d;

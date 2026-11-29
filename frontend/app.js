@@ -84,7 +84,6 @@ function syncWaterMotion(data) {
 }
 
 const importButton = document.getElementById("btnImportPaste");
-const importButtons = [importButton, petImport];
 const nativeApp = window.webkit?.messageHandlers?.nativeApp;
 function notifyNative(action, value) {
   nativeApp?.postMessage({ action, value });
@@ -1109,14 +1108,12 @@ function renderClipboardFeedback(importedAt) {
   clearTimeout(importFeedbackTimer);
 
   const remaining = importedAt + IMPORT_FEEDBACK_MS - Date.now();
-  importButtons.forEach(button => button.classList.toggle("is-imported", remaining > 0));
+  importButton.classList.toggle("is-imported", remaining > 0);
   if (remaining > 0) {
-    importButtons.forEach(button => { button.title = "已导入"; });
+    importButton.title = "已导入";
     importFeedbackTimer = setTimeout(() => {
-      importButtons.forEach(button => {
-        button.classList.remove("is-imported");
-        if (button.title === "已导入") button.removeAttribute("title");
-      });
+      importButton.classList.remove("is-imported");
+      if (importButton.title === "已导入") importButton.removeAttribute("title");
     }, remaining);
   }
 }
@@ -1252,17 +1249,18 @@ async function saveSettings(key) {
 }
 
 async function importClipboard() {
-  importButtons.forEach(button => { button.disabled = true; });
+  if (importButton.disabled) return;
+  importButton.disabled = true;
   try {
     const data = await requestReadingChange("/api/import_clipboard", { auto_play: true });
     if (data.imported) {
       switchTab("chunks");
     } else {
-      importButtons.forEach(button => { button.title = data.last_error || "导入失败"; });
+      importButton.title = data.last_error || "导入失败";
     }
     renderStatus(data);
   } finally {
-    importButtons.forEach(button => { button.disabled = false; });
+    importButton.disabled = false;
   }
 }
 

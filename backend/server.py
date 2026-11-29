@@ -136,6 +136,8 @@ class Handler(BaseHTTPRequestHandler):
             self._send_json(MANAGER.status())
         elif path == "/api/playback-activity":
             self._send_json(MANAGER.playback_activity_status())
+        elif path == "/api/floating-reading":
+            self._send_json(MANAGER.floating_reading_status())
         elif path == "/api/integrations":
             self._send_integrations()
         else:

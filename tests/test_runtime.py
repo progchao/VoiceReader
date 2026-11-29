@@ -500,6 +500,10 @@ class RuntimeTests(unittest.TestCase):
                     stop_tts.push_to_voicereader("钩子测试内容")
                 with urlopen(origin + "/api/status", timeout=2) as response:
                     self.assertEqual(json.load(response)["text"], "钩子测试内容")
+                with urlopen(origin + "/api/floating-reading", timeout=2) as response:
+                    floating = json.load(response)
+                    self.assertEqual(floating["total"], 1)
+                    self.assertEqual(floating["chunk"], "")
                 with patch.object(tts_engine, "read_macos_clipboard", return_value="剪贴板测试"):
                     for route in ("/api/import_clipboard", "/api/hotkey/clipboard"):
                         request = Request(origin + route, data=b'{"auto_play": false}', headers=headers)
@@ -651,7 +655,19 @@ class RuntimeTests(unittest.TestCase):
             self.assertEqual(manager.current_idx, 1)
             activity_before = manager.status()["playback_activity"]
             audible_job = manager.job_id
+            loading = manager.floating_reading_status()
+            self.assertTrue(loading["starting"])
+            self.assertEqual(loading["startup_average"], 1.0)
+            audible_segments = []
+            def read_current_segment():
+                audible_segments.append(manager.floating_reading_status())
+                return 0
+            play.return_value.wait.side_effect = read_current_segment
             worker(manager.job_id, chunks, 1, "+0%", "system", "Tingting")
+            self.assertEqual([segment["chunk"] for segment in audible_segments], chunks[1:])
+            self.assertTrue(all(segment["duration"] == 1 for segment in audible_segments))
+            self.assertFalse(audible_segments[0]["starting"])
+            self.assertEqual(len(manager.reading_start_delays), 1)
             self.assertEqual([call.args[1] for call in synth.call_args_list], chunks[1:])
             self.assertEqual(manager.current_idx, 2)
             self.assertTrue(manager.status()["completed"])
