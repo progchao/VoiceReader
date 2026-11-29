@@ -44,11 +44,13 @@ bash macos/build_app.sh --standalone
 | 目录 | 内容 |
 | --- | --- |
 | `macos/` | AppKit 窗口、程序坞和菜单栏、全局热键、应用构建 |
-| `frontend/` | 完整及紧凑布局、矢量图标、播放控制 |
+| `frontend/` | 主页、朗读卡、朗读球、共享播放控制和矢量图标 |
 | `backend/` | 本机 HTTP 服务、分段、顺序预取、重试、断点和缓存 |
 | `integrations/` | 本机 AI 回复 Hook |
 | `assets/` | 矢量应用图标与图标构建脚本 |
 | `scripts/` | 安装及旧版数据迁移 |
 | `tests/` | 本地服务、持久化和钩子回归测试 |
+
+`frontend/app.js` 负责主页和共享状态刷新，`reading-controls.js` 提供三种形态共用的播放命令及失败段重试。朗读卡字幕、拖动和朗读球动效集中在 `floating-views.js`，两种浮窗的布局在 `floating-views.css`。合成、播放和重试的权威状态由后端维护。
 
 VoiceReader 源码采用 [MIT 协议](../LICENSE)。[edge-tts](https://pypi.org/project/edge-tts/) 和 [tomlkit](https://pypi.org/project/tomlkit/) 由安装脚本从 PyPI 下载，适用各自的上游许可证。Piper 引擎和模型由用户另外安装，模型许可随来源而异。

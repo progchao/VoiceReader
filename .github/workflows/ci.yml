@@ -24,6 +24,8 @@ jobs:
       - name: Check frontend, integrations and build scripts
         run: |
           node --check frontend/app.js
+          node --check frontend/reading-controls.js
+          node --check frontend/floating-views.js
           node --check integrations/opencode/index.mjs
           node --check integrations/opencode/voicereader-v1.js
           for script in assets/build_icon.sh macos/build_app.sh macos/package_test_build.sh scripts/install.sh; do

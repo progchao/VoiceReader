@@ -1,0 +1,363 @@
+.compact-text-stage,
+.play-stop-icon { display: none; }
+:is(#btnPlay, #petPlay).is-active .play-icon { display: none; }
+:is(#btnPlay, #petPlay).is-active .play-stop-icon { display: block; }
+
+/* Reading ball */
+body.desktop-pet { overflow: hidden; background: transparent; }
+.desktop-pet .app-shell,
+.desktop-pet .feature-dock,
+.desktop-card .feature-dock { display: none; }
+
+.pet-view {
+  /* Keep the center and overshoot inside the native DesktopPetPanel. */
+  --pet-shift: 0px;
+  --pet-action-width: 27px;
+  --pet-center-x: 82px;
+  --pet-center-y: 66px;
+  --pet-spring: cubic-bezier(.54, 0, .26, 1.38);
+  position: fixed;
+  inset: 0;
+  overflow: hidden;
+  color-scheme: dark;
+}
+
+.pet-view.is-tucked { --pet-shift: 40px; }
+.pet-view[data-edge="left"] { --pet-shift: -52px; }
+.pet-view[data-edge="left"].is-tucked { --pet-shift: -92px; }
+
+.pet-scene {
+  position: absolute;
+  inset: 0;
+  transform: translateX(var(--pet-shift));
+  transition: transform 380ms var(--pet-spring);
+}
+
+.pet-actions {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.pet-view.opens-right .pet-actions {
+  transform-origin: left center;
+  transform: translateX(calc(2 * var(--pet-center-x))) scaleX(-1);
+}
+
+.pet-view.opens-right { --pet-import-icon-direction: -1; }
+
+.pet-core,
+.pet-action {
+  position: absolute;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: #fff8ff;
+  cursor: pointer;
+}
+
+.pet-face {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  border-radius: inherit;
+  pointer-events: none;
+}
+
+.pet-core {
+  z-index: 1;
+  top: calc(var(--pet-center-y) - 30px);
+  left: calc(var(--pet-center-x) - 30px);
+  width: 60px;
+  height: 60px;
+  cursor: grab;
+}
+
+.pet-core .pet-face {
+  background: radial-gradient(ellipse at 26% 40%, #d883ad89, transparent 62%),
+              radial-gradient(ellipse at 82% 43%, #8799dcaa, transparent 68%),
+              linear-gradient(167deg, #775e9c, #523b79 50%, #322448);
+  box-shadow: inset 0 2px 7px #f6edf449, inset 0 -3px 9px #24192d66;
+  filter: saturate(1) brightness(1);
+  transition: filter 380ms ease-out, box-shadow 140ms ease-out;
+}
+
+.pet-view.is-dragging .pet-scene,
+.pet-view.is-dragging .pet-action { transition: none; }
+.pet-view.is-dragging .pet-core { cursor: grabbing; }
+.pet-view.is-tucked .pet-core .pet-face {
+  filter: saturate(.66) brightness(.9);
+}
+
+.pet-view:not(.is-dragging, .is-tucked) .pet-core:hover .pet-face {
+  filter: saturate(1.04) brightness(1.11);
+  box-shadow: inset 0 2px 8px #f6edf46e, inset 0 -3px 9px #24192d66;
+  transition-duration: 140ms;
+}
+
+.pet-core .waveform,
+.compact-text-wave {
+  --waterline: calc(var(--crest-height) + 1px);
+  height: calc(var(--waterline) + 2px + var(--crest-height) * var(--reflection-ratio));
+}
+
+.pet-core .waveform {
+  --muted: #d6c8dc;
+  --wave-ink: #e3edff;
+  --danger: #ffa2ab;
+  transform: scale(.78);
+}
+
+.pet-action {
+  /* Centers sit on a 46.5 px radius: 30 px core + 3 px gap + 13.5 px control. */
+  --pet-action-offset-x: 17.8px;
+  --pet-action-offset-y: 42.96px;
+  width: var(--pet-action-width);
+  height: var(--pet-action-width);
+  left: calc(var(--pet-center-x) - var(--pet-action-offset-x) - var(--pet-action-width) / 2);
+  top: calc(var(--pet-center-y) - var(--pet-action-offset-y) - var(--pet-action-width) / 2);
+  opacity: 0;
+  pointer-events: none;
+  transform: var(--pet-start-transform,
+    translate(calc(var(--pet-action-offset-x) * .76), calc(var(--pet-action-offset-y) * .76)) scale(.24));
+  filter: saturate(.6) brightness(.87);
+  transition: opacity 160ms ease-in, transform 205ms ease-in, filter 205ms ease-in;
+}
+
+.pet-action .pet-face {
+  background: #654793;
+  box-shadow: inset 0 1px 4px #f6edf449, 0 2px 5px #1e172d70;
+}
+
+#petReplay {
+  --pet-action-offset-x: 42.96px;
+  --pet-action-offset-y: 17.8px;
+}
+#petReplay .pet-face { background: #8b416e; }
+#petImport {
+  --pet-start-transform: scale(.24);
+  top: var(--pet-center-y);
+  left: calc(var(--pet-center-x) - 60px);
+  width: 60px;
+  height: 60px;
+  border-radius: 0;
+  transform-origin: 60px 0;
+}
+#petImport .pet-face {
+  background: transparent;
+  box-shadow: none;
+  transform-origin: 27.12px 32.88px;
+}
+.pet-import-arc,
+.pet-import-hit {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  fill: none;
+  stroke-width: var(--pet-action-width);
+  stroke-linecap: round;
+}
+.pet-import-arc {
+  stroke: #4e467b;
+  filter: drop-shadow(0 2px 3px #1e172d70);
+  transition: stroke 1.2s ease;
+}
+.pet-import-hit { stroke: transparent; }
+.pet-view.shows-actions #petImport:not(:disabled) .pet-import-hit use {
+  pointer-events: stroke;
+  cursor: pointer;
+}
+#petImport .btn-svg {
+  position: absolute;
+  left: 27.12px;
+  top: 32.88px;
+  transform: translate(-50%, -50%) scaleX(var(--pet-import-icon-direction, 1));
+}
+#petImport.is-imported .pet-import-arc {
+  stroke: #287650;
+  transition-duration: 180ms;
+}
+.pet-view.shows-actions .pet-action {
+  --pet-action-delay: 70ms;
+  opacity: 1;
+  transform: none;
+  filter: saturate(1) brightness(1);
+  transition: opacity 290ms ease-out var(--pet-action-delay),
+              transform 360ms var(--pet-spring) var(--pet-action-delay),
+              filter 140ms ease-out;
+}
+.pet-view.shows-actions .pet-action:not(#petImport) { pointer-events: auto; }
+.pet-view.shows-actions .pet-action:not(:disabled, #petImport) { cursor: pointer; }
+.pet-view.shows-actions #petReplay { --pet-action-delay: 125ms; }
+.pet-view.shows-actions #petImport { --pet-action-delay: 180ms; }
+.pet-action:disabled { cursor: default; }
+.pet-action:disabled .btn-svg { opacity: .62; }
+.pet-view.shows-actions .pet-action:not(:disabled):hover {
+  filter: saturate(1.05) brightness(1.15);
+}
+
+/* Reading card */
+body.desktop-card {
+  height: 100vh;
+  position: relative;
+  overflow: hidden;
+  background:
+    radial-gradient(ellipse 93% 19% at 82% 49%, #a5b4d336, transparent),
+    radial-gradient(ellipse 90% 21% at 15% 50%, #d2aeb23d, transparent),
+    linear-gradient(171deg, #69617acf 0%, #494257b9 36%, #50465ec2 46%,
+                    #655668c5 52%, #463c50c9 67%, #2b2435e4 100%);
+  color-scheme: dark;
+  --text: #f6edf4;
+  --surface: #ece1ec18;
+  --surface-hover: #ece1ec2c;
+  --border: #ece1ec1c;
+  --border-strong: #ece1ec32;
+  --play-fill: linear-gradient(155deg, #765b8b, #604b76);
+  --active-fill: linear-gradient(155deg, #655b8c, #50446e);
+  --resume-fill: linear-gradient(155deg, #7d5e78, #624960);
+  --imported-color: #465653;
+  --imported-ink: #dff4ea;
+  --replay-fill: linear-gradient(155deg, #896773, #6a4e60);
+  --danger: #ffa2ab;
+}
+
+/* A diffuse rim with no solid outline. Content stays above it. */
+.desktop-card::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: 22px;
+  pointer-events: none;
+  box-shadow: inset 0 4px 13px #e7dce51e, inset 0 -6px 17px #180e2938;
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  body.desktop-card { background: linear-gradient(171deg, #61586f, #50465e 48%, #302838); }
+}
+
+.desktop-card .app-shell {
+  --compact-button-gap: 8px;
+  --compact-button-height: 30px;
+  --compact-bottom-inset: 12px;
+  position: relative;
+  grid-template: minmax(0, 1fr) auto / minmax(0, 1fr);
+  width: 100%;
+  height: 100%;
+  padding: 13px 15px var(--compact-bottom-inset);
+  gap: 9px;
+}
+
+.desktop-card .topbar,
+.desktop-card .content-card,
+.desktop-card .voice-bar,
+.desktop-card .reading-queue-switch,
+.desktop-card .primary-controls span,
+.desktop-card .primary-controls kbd,
+.desktop-card .import-label,
+.desktop-card .import-btn kbd { display: none; }
+
+.desktop-card .compact-text-stage {
+  position: relative;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+}
+
+.compact-clear { display: none; }
+
+.desktop-card .compact-clear {
+  position: absolute;
+  inset: auto auto calc(var(--compact-bottom-inset) + var(--compact-button-height) + 1px) 50%;
+  transform: translateX(-50%);
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: #d68b96;
+  cursor: pointer;
+}
+
+.compact-clear:not(:disabled):hover { color: #e4a1aa; }
+.compact-clear:disabled { opacity: .5; cursor: default; }
+.compact-clear .btn-svg { width: 16px; height: 16px; }
+
+.compact-text-wave {
+  --muted: #c0b1d0;
+  --wave-ink: #cad6f2;
+  position: absolute;
+  inset: 50% auto auto 50%;
+  transform: translate(-50%, -50%) scale(3.5);
+  opacity: .13;
+  pointer-events: none;
+}
+
+.desktop-card .compact-text {
+  position: relative;
+  width: 100%;
+  height: 3em;
+  overflow: hidden;
+  color: var(--text);
+  font-family: "PingFang SC", -apple-system, sans-serif;
+  font-size: 18px;
+  font-weight: 400;
+  line-height: 1.5;
+  text-align: center;
+  cursor: grab;
+  outline: none;
+}
+
+.compact-text.is-following {
+  -webkit-mask-image: linear-gradient(transparent, #000 27%, #000 73%, transparent);
+  mask-image: linear-gradient(transparent, #000 27%, #000 73%, transparent);
+}
+
+.compact-lines {
+  position: relative;
+}
+
+.is-following .compact-lines {
+  top: .75em;
+  transform: translateY(-3em);
+}
+
+.compact-line {
+  height: 1.5em;
+  white-space: nowrap;
+}
+
+.is-following .compact-line { opacity: .44; }
+.is-following .compact-line.is-current { opacity: 1; }
+
+.desktop-card .player-card {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--compact-button-gap);
+  padding: 0;
+  border: 0;
+  box-shadow: none;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  background: transparent;
+}
+
+.desktop-card .primary-controls,
+.desktop-card .secondary-controls { display: contents; }
+
+.desktop-card #btnPlay { grid-area: 1 / 1; }
+.desktop-card #btnReplay { grid-area: 1 / 2; }
+.desktop-card #btnImportPaste { grid-area: 1 / 3; }
+.desktop-card .player-card .mac-btn { height: var(--compact-button-height); padding: 0; border-radius: 8px; }
+.desktop-card .player-card .btn-svg { width: 16px; height: 16px; }
+.desktop-card .error-banner { display: none !important; }
+.compact-text-stage.has-reading-retry .compact-text { opacity: .28; }
+.pet-scene.has-reading-retry .pet-core .waveform { opacity: .22; }
+.pet-scene .reading-retry { left: var(--pet-center-x); top: var(--pet-center-y); --danger: #ffa2ab; }

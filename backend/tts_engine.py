@@ -327,6 +327,8 @@ class TTSManager:
         self.playback_duration = 0.0
         self.playback_started = None
         self.playback_elapsed = 0.0
+        self.playback_activity = 0
+        self.last_audible_job: int | None = None
         self.active_voice = ""
         self.protected_audio: Counter[Path] = Counter()
         self.active_gen_procs: set = set()
@@ -406,8 +408,10 @@ class TTSManager:
             self.idle_deadline = cp["idle_deadline"]
         if self.interrupted and self.chunks and self.current_idx < len(self.chunks):
             self.state = "interrupted"
-            self.last_error = cp.get("last_error", "上次朗读异常中断，按 ⌥A 可直接从中断节点续读")
+            self.last_error = cp.get("last_error", "上次朗读异常中断")
             self.reading_error = cp.get("reading_error", not self.last_error.startswith("已暂停在"))
+            if self.reading_error:
+                self.last_error = self.last_error.split("，按 ⌥A", 1)[0]
 
     @staticmethod
     def _is_capture_source(source: str) -> bool:
@@ -972,6 +976,7 @@ class TTSManager:
                     os.kill(self.play_proc.pid, signal.SIGCONT)
                     self.playback_started = time.monotonic()
                     self.state = "playing"
+                    self.playback_activity += 1
                     self.idle_deadline = None
                     self._persist_checkpoint_locked()
                     return True
@@ -999,9 +1004,11 @@ class TTSManager:
                 self._persist_checkpoint_locked()
 
     def play_or_resume(self):
-        """智能朗读（⌥A）：暂停则继续；断链或未读完则从断点精准接续；否则从头朗读"""
+        """开始朗读，或继续由用户暂停的文稿。"""
         with self.lock:
             self._expire_document_locked()
+            if self.reading_error:
+                return
             st = self.state
             has_chunks = bool(self.chunks)
             resume_idx = 0 if self.completed else self.current_idx
@@ -1043,6 +1050,8 @@ class TTSManager:
         """强制从第 1 段重新朗读（⌥D）"""
         with self.lock:
             self._expire_document_locked()
+            if self.reading_error:
+                return
             has_chunks = bool(self.chunks)
             text = self.current_text
             source = self.current_source
@@ -1066,11 +1075,23 @@ class TTSManager:
         """点击任意分段直接从该段开始朗读"""
         self.start_from_chunk(chunk_idx)
 
+    def retry_reading(self, document_id: str, chunk_index: int, failed_job_id: int) -> int | None:
+        with self.lock:
+            self._expire_document_locked()
+            if (not self.reading_error or self.current_document_id != document_id
+                    or self.current_idx != chunk_index or self.job_id != failed_job_id
+                    or not 0 <= chunk_index < len(self.chunks)):
+                return None
+            if self.retained_audio is None and not authorized_voices(load_config()):
+                return None
+            self._start_from_chunk_locked(chunk_index)
+            return self.job_id if self.state == "generating" else None
+
     def _cancelled_entry(self, item):
         return history_entry(item.text, item.source, outcome="cancelled", chunks=item.chunks,
                              audio_segments=item.retained_audio, local_segments=item.local_segments)
 
-    def clear_document(self, document_id: str):
+    def clear_document(self, document_id: str, *, advance_queue: bool = False):
         with self.lock:
             if not self.current_text or self.current_document_id != document_id:
                 return
@@ -1084,6 +1105,8 @@ class TTSManager:
                 self.manual_queue.popleft()
             self.archive_capture = False
             self._clear_current_locked()
+            if advance_queue and not self._start_next_locked():
+                self._show_manual_locked()
             self._persist_checkpoint_locked()
 
     def cancel_queued(self, item_id: str):
@@ -1617,7 +1640,7 @@ class TTSManager:
                     with self.lock:
                         if my_job == self.job_id:
                             self._mark_reading_error_locked(
-                                f"第 {idx + 1}/{total} 段合成中断（{err_msg}），按 ⌥A 可直接从第 {idx + 1} 段续读"
+                                f"第 {idx + 1}/{total} 段合成中断（{err_msg}）"
                             )
                     return
 
@@ -1634,6 +1657,9 @@ class TTSManager:
                     self.playback_duration = duration
                     self.playback_started = time.monotonic()
                     self.state = "playing"
+                    if self.last_audible_job != my_job:
+                        self.last_audible_job = my_job
+                        self.playback_activity += 1
                     self.last_error = playback_notice
                 result = play_proc.wait()
                 self._release_audio(my_job, mp3_path)
@@ -1660,6 +1686,12 @@ class TTSManager:
                             self._retire_current_locked()
                             self._show_manual_locked()
                         self._persist_checkpoint_locked()
+        except Exception as error:
+            log_error(f"reading job {my_job} failed: {error}")
+            with self.lock:
+                if my_job == self.job_id:
+                    self._kill_procs_locked()
+                    self._mark_reading_error_locked(f"第 {self.current_idx + 1}/{total} 段朗读中断")
         finally:
             executor.shutdown(wait=scratch is not None, cancel_futures=True)
             if scratch is not None:
@@ -1687,6 +1719,13 @@ class TTSManager:
             for item in queue
         ]
 
+    def playback_activity_status(self) -> dict:
+        with self.lock:
+            return {
+                "playback_activity": self.playback_activity,
+                "last_audible_job": self.last_audible_job,
+            }
+
     def status(self) -> dict:
         cfg = load_config()
         with self.lock:
@@ -1699,6 +1738,10 @@ class TTSManager:
                 "state": self.state,
                 "document_id": self.current_document_id,
                 "reading_error": self.reading_error,
+                "reading_job_id": self.job_id,
+                # Remains visible to status polling even after a brief reading has ended.
+                "playback_activity": self.playback_activity,
+                "last_audible_job": self.last_audible_job,
                 "playback": {
                     "id": f"{self.job_id}:{self.current_idx}",
                     "duration": self.playback_duration,

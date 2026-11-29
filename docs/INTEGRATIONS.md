@@ -10,7 +10,9 @@
 
 以下内置适配器仍可兼容已有配置。新入口可自行登记，只有收到该入口的有效回传后才会显示连接卡片并加入朗读列表。出现断联时保留卡片。点击卡片的 × 会撤销登记，再次连接需要重新验证。登记接口不会安装第三方脚本，配置回传需要目标工具公开相应能力。
 
-| 本机工具 | 回复事件 | 用户配置 |
+下表列出默认配置位置。实际位置可能因工具版本、当前会话和用户设置而异，请以目标工具确认的入口为准。
+
+| 本机工具 | 回复事件 | 默认配置位置 |
 | --- | --- | --- |
 | [Antigravity](https://antigravity.google/docs/hooks) | `Stop` | `~/.gemini/config/hooks.json` |
 | [Claude Code](https://code.claude.com/docs/en/hooks#stop) | `Stop` | `~/.claude/settings.json` |

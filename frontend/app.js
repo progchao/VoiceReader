@@ -1,4 +1,3 @@
-let currentState = "idle";
 let lastDocSignature = "";
 let lastHistorySignature;
 let lastActiveChunk = -1;
@@ -8,11 +7,7 @@ let lastQueueSignature;
 const IMPORT_FEEDBACK_MS = 30_000;
 let importFeedbackTimer;
 let lastClipboardImportAt = 0;
-let tickerAnimation;
-let tickerPlaybackId;
 const mainWaveform = document.getElementById("waveform");
-const compactWave = document.getElementById("compactWave");
-const compactWaveform = compactWave.querySelector(".waveform");
 const WAVE_COLUMNS = 9;
 const WAVE_PERIOD_MS = 3500;
 const WAVE_SPAN = WAVE_COLUMNS + 2;
@@ -28,7 +23,7 @@ function waveAmplitude(position, progress) {
   return .2 + .8 * Math.exp(-.5 * (nearest / 1.9) ** 2);
 }
 
-for (const waveform of [mainWaveform, compactWaveform]) {
+for (const waveform of [mainWaveform, compactTextWave, petWaveform]) {
   for (let position = 0; position < WAVE_COLUMNS; position++) {
     const column = document.createElement("span");
     column.className = "wave-column";
@@ -88,31 +83,13 @@ function syncWaterMotion(data) {
   });
 }
 
-const tickerViewport = document.getElementById("tickerViewport");
-const tickerText = document.getElementById("tickerText");
 const importButton = document.getElementById("btnImportPaste");
-const clearCurrentButton = document.getElementById("btnClearCurrent");
+const importButtons = [importButton, petImport];
 const nativeApp = window.webkit?.messageHandlers?.nativeApp;
-
 function notifyNative(action, value) {
   nativeApp?.postMessage({ action, value });
 }
 
-function setDesktopCardMode(compact) {
-  document.body.classList.toggle("desktop-card", compact);
-  document.getElementById("btnDesktopCard").hidden = !nativeApp || compact;
-  window.scrollTo(0, 0);
-  if (!compact) {
-    resetTickerAnimation();
-  }
-  if (latestStatus) renderStatus(latestStatus);
-  if (compact) closeFeaturePanel(false);
-}
-
-compactWave.addEventListener("dblclick", () => notifyNative("showMainWindow"));
-compactWave.addEventListener("click", event => {
-  if (event.detail === 0) notifyNative("showMainWindow");
-});
 setDesktopCardMode(false);
 
 async function api(path, method = "GET", body = null) {
@@ -205,7 +182,7 @@ for (const panel of featurePanels) {
 
 function speechPanelLocked() {
   return latestStatus?.config.authorized_voices.length === 0 &&
-    !document.body.classList.contains("desktop-card");
+    !document.body.matches(".desktop-card, .desktop-pet");
 }
 
 function remindSpeechRequired() {
@@ -314,10 +291,10 @@ async function deleteStoredAudio(selection) {
   clearAudioStorage.disabled = true;
   audioStorageList.inert = true;
   try {
-    const data = await api("/api/audio-storage/delete", "POST", selection);
+    const data = await requestReadingChange("/api/audio-storage/delete", selection);
     deletingAudio = false;
     renderAudioStorage(data);
-    renderStatus(await api("/api/status"));
+    await updateStatusFromServer();
     const failed = data.failed_count ? `还有 ${data.failed_count} 个文件无法删除。` : "";
     showAudioStorageFeedback(`已删除 ${data.deleted_count} 个音频，释放 ${formatStorageBytes(data.deleted_bytes)}。${failed}`);
   } catch {
@@ -568,7 +545,7 @@ async function discoverSpeech(provider, button, error, url) {
     if (session === speechPanelSession) {
       for (const id of result.updated) updatedVoices.add(id);
     }
-    renderStatus(await api("/api/status"));
+    await updateStatusFromServer();
     renderSpeechCatalog();
     return true;
   } catch (failure) {
@@ -618,7 +595,7 @@ websiteSources.addEventListener("submit", async event => {
     error.hidden = true;
     speechInventory = result.voices;
     syncWebsiteSources(result.sites);
-    renderStatus(await api("/api/status"));
+    await updateStatusFromServer();
     renderSpeechCatalog();
   } catch {
     error.textContent = "访问令牌未保存，请检查网站提供的令牌。";
@@ -634,7 +611,7 @@ async function refreshSpeechInventory(refresh = false) {
     speechInventory = data.voices;
     syncWebsiteSources(data.sites);
     renderPiperState(data.piper);
-    if (refresh) renderStatus(await api("/api/status"));
+    if (refresh) await updateStatusFromServer();
     renderSpeechCatalog();
   } catch {
     document.getElementById("speechStatus").textContent = "暂时无法读取语音包，请刷新重试。";
@@ -646,7 +623,7 @@ async function refreshSpeechInventory(refresh = false) {
 async function changeVoiceAuthorization(voice, allowed, button) {
   button.disabled = true;
   try {
-    renderStatus(await api("/api/speech/authorization", "POST", {
+    renderStatus(await requestReadingChange("/api/speech/authorization", {
       id: voice.id, allowed, preview: allowed, consent: allowed && (voice.provider === "edge" || voice.provider.startsWith("web-")),
     }));
   } catch {
@@ -761,7 +738,7 @@ function updateIntegrations(data) {
 }
 
 async function refreshIntegrations() {
-  if (integrationBusy || document.hidden || document.body.classList.contains("desktop-card")) return;
+  if (integrationBusy || document.hidden || document.body.matches(".desktop-card, .desktop-pet")) return;
   if (connectionPanel.hidden && (promptPanel.hidden || integrationPrompt.value)) return;
   const requestId = ++integrationRequest;
   try {
@@ -801,8 +778,7 @@ async function disconnectSoftware(provider) {
   }
 
   try {
-    const status = await api("/api/status");
-    renderStatus(status);
+    await updateStatusFromServer();
     integrationFeedback.textContent = "已取消连接并移除登记。";
   } catch (error) {
     integrationFeedback.textContent = "连接状态已更新。朗读设置将在下次刷新时同步。";
@@ -882,7 +858,7 @@ clearReadingView.addEventListener("click", async () => {
   clearReadingView.removeAttribute("title");
   syncReadingViewControls();
   try {
-    renderStatus(await api(action.path, "POST", payload));
+    renderStatus(await requestReadingChange(action.path, payload));
   } catch {
     clearReadingView.title = "清空失败，请重试。";
   } finally {
@@ -905,6 +881,7 @@ function switchTab(tab) {
 function renderChunks(chunks, currentIdx, state, missingChunks) {
   const container = document.getElementById("chunkList");
   if (!chunks || chunks.length === 0) {
+    if (!lastDocSignature) return;
     lastDocSignature = "";
     lastActiveChunk = -1;
     container.innerHTML = '<div class="empty-state">暂无朗读内容</div>';
@@ -918,8 +895,9 @@ function renderChunks(chunks, currentIdx, state, missingChunks) {
     chunks.forEach((txt, idx) => {
       const div = document.createElement("div");
       div.className = "chunk-item";
-      div.dataset.idx = String(idx);
-      div.onclick = () => jumpToChunk(idx);
+      div.onclick = () => {
+        if (!div.classList.contains("has-reading-retry")) jumpToChunk(idx);
+      };
 
       const num = document.createElement("span");
       num.className = "chunk-num";
@@ -1017,7 +995,7 @@ async function cancelQueueItem(id, button, index) {
   feedback.textContent = "";
   button.disabled = true;
   try {
-    const status = await api("/api/queue/cancel", "POST", { id });
+    const status = await requestReadingChange("/api/queue/cancel", { id });
     const restoreFocus = document.activeElement === button || document.activeElement === document.body;
     renderStatus(status);
     if (restoreFocus) {
@@ -1110,7 +1088,7 @@ async function removeHistory(id, button, index) {
   feedback.textContent = "";
   button.disabled = true;
   try {
-    const status = await api("/api/remove_history", "POST", { id });
+    const status = await requestReadingChange("/api/remove_history", { id });
     const restoreFocus = document.activeElement === button || document.activeElement === document.body;
     renderStatus(status);
     if (restoreFocus) {
@@ -1125,93 +1103,50 @@ async function removeHistory(id, button, index) {
   }
 }
 
-function resetTickerAnimation() {
-  tickerAnimation?.cancel();
-  tickerAnimation = null;
-  tickerPlaybackId = null;
-  tickerText.classList.remove("is-moving");
-}
-
-function renderCompactPlayback(data) {
-  const hasText = !!data.text;
-  const playing = hasText && data.state === "playing";
-  const paused = hasText && data.state === "paused";
-  updateWaveform(compactWaveform, data);
-
-  const chunks = data.chunks || [];
-  const activeChunk = chunks[data.current_idx] || "";
-  const playback = data.playback;
-  if ((!playing && !paused) || !playback?.duration || !activeChunk ||
-      reduceMotion.matches) {
-    resetTickerAnimation();
-    const preview = (playing || paused) && activeChunk ? activeChunk : chunks[0] || data.text || "";
-    tickerText.textContent = !hasText ? "" : data.reading_error
-      ? data.last_error
-      : preview.replace(/\s+/g, " ").slice(0, 100);
-    return;
-  }
-
-  const elapsed = playback.elapsed * 1000;
-  if (playback.id !== tickerPlaybackId) {
-    resetTickerAnimation();
-    tickerPlaybackId = playback.id;
-    tickerText.textContent = activeChunk;
-    tickerText.classList.add("is-moving");
-    tickerAnimation = tickerText.animate([
-      { transform: `translateX(${tickerViewport.clientWidth}px)` },
-      { transform: `translateX(-${tickerText.offsetWidth}px)` },
-    ], { duration: playback.duration * 1000, fill: "both" });
-    tickerAnimation.currentTime = elapsed;
-  }
-  if (paused) {
-    tickerAnimation.pause();
-    tickerAnimation.currentTime = elapsed;
-  } else if (tickerAnimation.playState === "paused") {
-    tickerAnimation.currentTime = elapsed;
-    tickerAnimation.play();
-  } else if (Math.abs(tickerAnimation.currentTime - elapsed) > 350) {
-    tickerAnimation.currentTime = elapsed;
-  }
-}
-
 function renderClipboardFeedback(importedAt) {
   if (!importedAt || importedAt <= lastClipboardImportAt) return;
   lastClipboardImportAt = importedAt;
   clearTimeout(importFeedbackTimer);
 
   const remaining = importedAt + IMPORT_FEEDBACK_MS - Date.now();
-  importButton.classList.toggle("is-imported", remaining > 0);
+  importButtons.forEach(button => button.classList.toggle("is-imported", remaining > 0));
   if (remaining > 0) {
-    importButton.title = "已导入";
+    importButtons.forEach(button => { button.title = "已导入"; });
     importFeedbackTimer = setTimeout(() => {
-      importButton.classList.remove("is-imported");
-      if (importButton.title === "已导入") importButton.removeAttribute("title");
+      importButtons.forEach(button => {
+        button.classList.remove("is-imported");
+        if (button.title === "已导入") button.removeAttribute("title");
+      });
     }, remaining);
   }
 }
 
 function renderStatus(data) {
+  if (!latestStatus) {
+    document.getElementById("rateRange").value = parseInt(data.config.rate || "+30%", 10);
+    updateRateLabel();
+  }
   const previousVoiceState = JSON.stringify([latestStatus?.config.authorized_voices, latestStatus?.selected_voice]);
   latestStatus = data;
   renderVoiceOptions(data);
   const locked = speechPanelLocked();
   speechRequirement.hidden = !locked;
-  if (locked && activeFeaturePanel !== speechPanel && !document.body.classList.contains("desktop-card")) {
+  if (locked && activeFeaturePanel !== speechPanel) {
     openFeaturePanel(speechButton);
   }
   if (previousVoiceState !== JSON.stringify([data.config.authorized_voices, data.selected_voice])) {
     renderSpeechCatalog();
   }
   renderClipboardFeedback(data.clipboard_imported_at_ms);
-  currentState = data.state;
   const compact = document.body.classList.contains("desktop-card");
-  if (compact) renderCompactPlayback(data);
+  compactClear.hidden = !compact || !data.text || !data.document_id;
+  if (compact) renderCompactText(data);
   const total = data.chunk_total || 0;
   const idx = data.chunk_index || 0;
   const prog = total > 0 ? `第 ${idx} / ${total} 段` : "";
 
-  const manuallyPaused = currentState === "interrupted" && !data.reading_error;
-  const displayState = manuallyPaused ? "paused" : currentState;
+  const manuallyPaused = data.state === "interrupted" && !data.reading_error;
+  const displayState = manuallyPaused ? "paused" : data.state;
   const statusMap = {
     idle: data.completed ? "已读完" : data.current_idx > 0 ? `待续读 · 停在${prog}` : "待机",
     generating: `正在合成语音 · ${prog}`,
@@ -1229,20 +1164,11 @@ function renderStatus(data) {
   sourceBadge.textContent = `来源：${data.source}`;
   sourceBadge.title = sourceBadge.textContent;
 
-  const btnPlay = document.getElementById("btnPlay");
-  const active = currentState === "playing" || currentState === "generating";
-  const canResume = currentState === "paused" || currentState === "interrupted" ||
-    (currentState === "idle" && !data.completed && data.current_idx > 0 && data.current_idx < total);
-  const playLabel = active ? "停止" : canResume ? "继续" : "朗读";
-  document.getElementById("btnPlayLabel").textContent = playLabel;
-  btnPlay.querySelector("kbd").textContent = active ? "⌥S" : "⌥A";
-  btnPlay.setAttribute("aria-label", playLabel);
-  btnPlay.title = playLabel;
-  btnPlay.classList.toggle("is-active", active);
-  btnPlay.classList.toggle("is-resumable", canResume);
-  btnPlay.disabled = compact && !data.text && !data.queue?.length && !data.manual_queue?.length;
-  clearCurrentButton.hidden = !compact || !data.text;
-  document.getElementById("btnReplay").disabled = compact && !data.text;
+  const pet = !desktopPet.hidden;
+  if (pet) {
+    updateWaveform(petWaveform, data);
+    reportDesktopPetPlayback(data);
+  }
 
   const errBox = document.getElementById("errorBox");
   if (data.last_error && !manuallyPaused) {
@@ -1256,24 +1182,50 @@ function renderStatus(data) {
     document.getElementById("queueReading").checked = !!data.config.queue_reading;
   }
   renderChunks(data.chunks || [], data.current_idx || 0, displayState, data.missing_chunks || []);
+  renderReadingRetry(data);
+  renderPlaybackControls(data, { compact, pet });
   renderHistory(data.history || []);
   renderReadingQueue(data.queue || [], data.manual_queue || []);
   syncReadingViewControls();
-
-
 }
 
-async function init() {
-  const data = await api("/api/status");
-  const r = parseInt(data.config.rate || "+30%", 10);
-  document.getElementById("rateRange").value = r;
-  updateRateLabel();
+let lastStatusRead = 0;
 
-  renderStatus(data);
-  setInterval(async () => {
-    try { renderStatus(await api("/api/status")); } catch (e) {}
-    if (activeFeaturePanel === audioStoragePanel) refreshAudioStorage();
-  }, 900);
+async function updateStatusFromServer() {
+  if (pendingReadingRequests) return;
+  const read = ++lastStatusRead;
+  const revision = readingRequestRevision;
+  const data = await api("/api/status");
+  if (read === lastStatusRead && revision === readingRequestRevision && !pendingReadingRequests) {
+    renderStatus(data);
+  }
+}
+
+let statusRefreshTimer;
+let statusRefreshRunning = false;
+
+function scheduleStatusRefresh() {
+  clearTimeout(statusRefreshTimer);
+  if (statusRefreshRunning) return;
+  const retry = readingRetryAttempt;
+  const delay = retry?.job != null && !retry.fading ? 160 : 900;
+  statusRefreshTimer = setTimeout(refreshStatus, delay);
+}
+
+async function refreshStatus() {
+  statusRefreshRunning = true;
+  try {
+    await updateStatusFromServer();
+  } catch {
+    if (!latestStatus) {
+      const error = document.getElementById("errorBox");
+      error.textContent = "无法连接朗读服务，请重新打开 VoiceReader。";
+      error.style.display = "block";
+    }
+  } finally {
+    statusRefreshRunning = false;
+    scheduleStatusRefresh();
+  }
 }
 
 async function saveSettings(key) {
@@ -1299,59 +1251,23 @@ async function saveSettings(key) {
   }
 }
 
-clearCurrentButton.addEventListener("click", async () => {
-  const documentId = latestStatus?.document_id;
-  if (!documentId) return;
-  const restoreFocus = document.activeElement === clearCurrentButton;
-  clearCurrentButton.disabled = true;
-  try {
-    const status = await api("/api/document/clear", "POST", { document_id: documentId });
-    clearCurrentButton.title = clearCurrentButton.getAttribute("aria-label");
-    renderStatus(status);
-    if (!status.text && restoreFocus) document.getElementById("btnPlay").focus();
-  } catch {
-    clearCurrentButton.title = "未能移入历史，请重试";
-  } finally {
-    clearCurrentButton.disabled = false;
-  }
-});
-
-function playButtonAction() {
-  if (["playing", "generating"].includes(currentState)) {
-    return togglePause();
-  }
-  return playOrResume();
-}
-
-async function playOrResume() {
-  renderStatus(await api("/api/hotkey/play", "POST", {}));
-}
-
-async function togglePause() {
-  renderStatus(await api("/api/hotkey/toggle_pause", "POST", {}));
-}
-
-async function replayAll() {
-  renderStatus(await api("/api/hotkey/replay", "POST", {}));
-}
-
 async function importClipboard() {
-  importButton.disabled = true;
+  importButtons.forEach(button => { button.disabled = true; });
   try {
-    const data = await api("/api/import_clipboard", "POST", { auto_play: true });
+    const data = await requestReadingChange("/api/import_clipboard", { auto_play: true });
     if (data.imported) {
-          switchTab("chunks");
+      switchTab("chunks");
     } else {
-      importButton.title = data.last_error || "导入失败";
+      importButtons.forEach(button => { button.title = data.last_error || "导入失败"; });
     }
     renderStatus(data);
   } finally {
-    importButton.disabled = false;
+    importButtons.forEach(button => { button.disabled = false; });
   }
 }
 
 async function jumpToChunk(idx) {
-  renderStatus(await api("/api/jump", "POST", { index: idx }));
+  renderStatus(await requestReadingChange("/api/jump", { index: idx }));
 }
 
 async function selectHistory(id, button) {
@@ -1359,7 +1275,7 @@ async function selectHistory(id, button) {
   feedback.textContent = "";
   button.disabled = true;
   try {
-    const data = await api("/api/select_history", "POST", { id });
+    const data = await requestReadingChange("/api/select_history", { id });
     if (expandedHistoryId === id) toggleHistoryRestore(id);
     if (!data.restored_queued) switchTab("chunks");
     renderStatus(data);
@@ -1373,7 +1289,7 @@ async function selectHistory(id, button) {
 async function testVoice() {
   const v = parseInt(document.getElementById("rateRange").value, 10);
   const rate = (v >= 0 ? "+" : "") + v + "%";
-  renderStatus(await api("/api/speak", "POST", {
+  renderStatus(await requestReadingChange("/api/speak", {
     text: "你好，欢迎使用 VoiceReader。现在已支持防断链重试、断点精准续读，以及跨软件一键导入粘贴朗读。",
     source: "音色试听",
     rate,
@@ -1381,8 +1297,7 @@ async function testVoice() {
   }));
 }
 
-init().catch(() => {
-  const error = document.getElementById("errorBox");
-  error.textContent = "无法连接朗读服务，请重新打开 VoiceReader。";
-  error.style.display = "block";
-});
+refreshStatus();
+setInterval(() => {
+  if (activeFeaturePanel === audioStoragePanel) refreshAudioStorage();
+}, 900);
