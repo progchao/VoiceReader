@@ -1,0 +1,17 @@
+name: 功能建议
+description: 为 VoiceReader 提出新功能、AI 工具适配或交互优化建议
+body:
+  - type: textarea
+    id: summary
+    attributes:
+      label: 建议内容
+      description: 请简述希望新增的功能、希望适配的 AI 工具，或需要改进的交互体验。
+    validations:
+      required: true
+  - type: textarea
+    id: use_case
+    attributes:
+      label: 使用场景
+      description: 在什么日常工作流下会用到这个能力？
+    validations:
+      required: false
